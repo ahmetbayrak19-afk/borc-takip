@@ -18,9 +18,9 @@ public class MainActivity extends BridgeActivity {
             View content = findViewById(android.R.id.content);
             ViewCompat.setOnApplyWindowInsetsListener(content, (view, insets) -> {
                 Insets safeArea = insets.getInsets(
-                    WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.displayCutout()
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
                 );
-                view.setPadding(safeArea.left, safeArea.top, safeArea.right, 0);
+                view.setPadding(safeArea.left, safeArea.top, safeArea.right, safeArea.bottom);
                 return insets;
             });
             ViewCompat.requestApplyInsets(content);
