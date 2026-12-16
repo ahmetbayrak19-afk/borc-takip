@@ -69,11 +69,11 @@
   </style>
   <style>
     .intro-mark { position:relative; width:146px; height:122px; }
-    .intro-mark::before { content:""; position:absolute; inset:4% 11% -4% 3%; border-radius:50%; background:conic-gradient(from 32deg,transparent 4%,#286498 28%,#3ba7e2 75%,#a6e9ff 94%,transparent 96%); -webkit-mask:radial-gradient(closest-side,transparent 89%,black 91%); animation:ring-in .55s ease-out both; }
+    .intro-mark::before { content:""; position:absolute; inset:4% 11% -4% 3%; border-radius:50%; background:conic-gradient(from 32deg,transparent 4%,#286498 28%,#3ba7e2 75%,#a6e9ff 94%,transparent 96%); -webkit-mask:radial-gradient(closest-side,transparent 89%,black 91%); animation:ring-in .69s ease-out both; }
     .intro-piece { position:absolute; inset:0; background:var(--mark) center / contain no-repeat; }
-    .intro-tick { clip-path:polygon(0 0,33% 0,33% 100%,0 100%); animation:tick-in .33s .19s ease-out both; }
-    .intro-arrow { clip-path:inset(0 0 0 33%); animation:arrow-in .46s .31s cubic-bezier(.2,.72,.25,1) both; }
-    #splash .intro-title { width:146px; height:auto; margin-top:15px; animation:title-in .34s .64s ease-out both; }
+    .intro-tick { clip-path:polygon(0 0,33% 0,33% 100%,0 100%); animation:tick-in .41s .24s ease-out both; }
+    .intro-arrow { clip-path:inset(0 0 0 33%); animation:arrow-in .57s .39s cubic-bezier(.2,.72,.25,1) both; }
+    #splash .intro-title { width:146px; height:auto; margin-top:15px; animation:title-in .42s .80s ease-out both; }
     @keyframes ring-in { from {opacity:0;transform:rotate(-150deg) scale(.84)} to {opacity:1;transform:none} }
     @keyframes tick-in { from {opacity:0;transform:translate(-8px,-6px)} to {opacity:1;transform:none} }
     @keyframes arrow-in { from {opacity:0;transform:translate(-9px,9px)} 70% {filter:drop-shadow(0 0 4px #86d7ff)} to {opacity:1;transform:none} }
@@ -567,7 +567,7 @@
         s.classList.add('fade-out');
         setTimeout(function () { s.style.display = 'none'; }, 250);
       }
-    }, 1250);
+    }, 1650);
   </script>
   <script src="i18n.js"></script>
   <script src="app.js"></script>
