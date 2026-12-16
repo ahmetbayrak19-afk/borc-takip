@@ -15,6 +15,33 @@ test('new debt defaults to today in the current month and the 15th in any other 
   for (const month of ['2026-10', '2026-12', '2027-01', '2028-02']) assert.equal(c.defaultDateForMonth(month), month + '-15');
   assert.equal(c.defaultDateForMonth(null), '2026-11-05');
 });
+test('saved debt name suggests its latest day in the selected month and leaves the date editable', () => {
+  const a = createApp();
+  seed(a, backup([
+    debt({ id: 'old', name: 'Finansbank', startDate: '2026-05-12' }),
+    debt({ id: 'latest', name: 'Finansbank', startDate: '2026-06-21' })
+  ]));
+  const due = a.document.getElementById('debt-due');
+  const pick = () => {
+    a.context.openNamePicker();
+    a.document.getElementById('name-picker-list').children[0].children[0].onclick();
+  };
+  a.context.openDebtModal(null, null, '2026-07');
+  pick();
+  assert.equal(a.document.getElementById('debt-name').value, 'Finansbank');
+  assert.equal(due.value, '2026-07-21');
+  due.value = '2026-07-25';
+  assert.equal(due.value, '2026-07-25');
+
+  a.context.openDebtModal(null, null, '2027-02');
+  pick();
+  assert.equal(due.value, '2027-02-21');
+
+  seed(a, backup([debt({ name: 'Finansbank', startDate: '2026-01-31' })]));
+  a.context.openDebtModal(null, null, '2028-02');
+  pick();
+  assert.equal(due.value, '2028-02-29');
+});
 test('summary separates overdue, today, future months and currencies', () => {
   const a = createApp();
   seed(a, backup([

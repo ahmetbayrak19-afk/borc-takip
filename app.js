@@ -1746,6 +1746,17 @@ function getSavedNames() {
   names.sort();
   return names;
 }
+function lastSavedDayForName(name) {
+  const record = debts.slice().reverse().find(function(d) { return d.name === name && /^\d{4}-\d{2}-\d{2}$/.test(d.startDate); });
+  return record ? Number(record.startDate.substring(8, 10)) : null;
+}
+function dateWithSavedDay(monthKey, day) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthKey) || !Number.isInteger(day) || day < 1 || day > 31) return null;
+  const year = Number(monthKey.substring(0, 4));
+  const month = Number(monthKey.substring(5, 7));
+  const lastDay = new Date(year, month, 0).getDate();
+  return monthKey + '-' + String(Math.min(day, lastDay)).padStart(2, '0');
+}
 function removeSavedName(name) {
   if (!name || !canChangeRecords()) return;
   if (hiddenNames.indexOf(name) < 0 && !commitData({ hiddenNames: hiddenNames.concat([name]) })) return;
@@ -1770,6 +1781,13 @@ function openNamePicker() {
       pick.textContent = n;
       pick.onclick = function() {
         document.getElementById('debt-name').value = n;
+        if (!editingDebtId) {
+          const dueInput = document.getElementById('debt-due');
+          const day = lastSavedDayForName(n);
+          const selectedMonth = (dueInput.value || defaultDateForMonth(selectedMonthContext)).substring(0, 7);
+          const suggestedDate = dateWithSavedDay(selectedMonth, day);
+          if (suggestedDate) dueInput.value = suggestedDate;
+        }
         closeNamePicker();
       };
       const del = document.createElement('button');
