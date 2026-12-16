@@ -9,6 +9,8 @@
   };
   // Each row is [Turkish source, English, German, Russian]. Keep placeholders identical.
   const phrases = [
+    ['Bildirim iznini vermek için buraya dokun.', 'Tap here to allow notifications.', 'Tippen Sie hier, um Benachrichtigungen zu erlauben.', 'Нажмите здесь, чтобы разрешить уведомления.'],
+    ['Ödeme günlerinde hatırlatma almak için Ayarlar’a dokun.', 'Tap Settings for payment reminders.', 'Tippen Sie für Zahlungserinnerungen auf Einstellungen.', 'Чтобы получать напоминания о платежах, нажмите «Настройки».'],
     ['Borç Takip', 'Debt Tracker', 'Schuldenübersicht', 'Учёт долгов'],
     ['BORÇ TAKİP', 'DEBT TRACKER', 'SCHULDENÜBERSICHT', 'УЧЁТ ДОЛГОВ'],
     ['Borç ve gelir yönetimi', 'Debt and income management', 'Schulden und Einnahmen verwalten', 'Управление долгами и доходами'],

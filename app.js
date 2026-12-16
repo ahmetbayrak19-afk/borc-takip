@@ -1122,7 +1122,10 @@ async function deleteIncome(id) {
   showToast(t('Gelir silindi'));
   renderAll();
 }
-function openSettings() { document.getElementById('modal-settings').classList.remove('hidden'); }
+function openSettings() {
+  document.getElementById('modal-settings').classList.remove('hidden');
+  notificationGuide?.next();
+}
 function closeSettings() { document.getElementById('modal-settings').classList.add('hidden'); }
 function updateAccessibleActions() {
   const labels = {
@@ -1412,7 +1415,75 @@ async function clearAllData() {
   updateSyncUI();
   showToast(t('Telefon kayıtları silindi'));
 }
+const GUIDE_SEEN = 'borc_takip_notification_guide_seen';
+let notificationGuide = null;
+let welcomeGoogleChoice = false;
+
+async function startNotificationGuide() {
+  const plugin = window.Capacitor?.Plugins?.LocalNotifications;
+  if (!plugin?.checkPermissions || notificationGuide) return;
+  try {
+    if (localStorage.getItem(GUIDE_SEEN)) return;
+    const permission = await plugin.checkPermissions();
+    if (!['prompt', 'prompt-with-rationale'].includes(permission.display)) return;
+    if (notificationGuide || localStorage.getItem(GUIDE_SEEN)) return;
+    const settings = document.getElementById('btn-settings');
+    const permissionButton = document.querySelector('button[onclick="requestNotifPermission()"]');
+    if (!settings || !permissionButton) return;
+    const frame = document.createElement('div');
+    const bubble = document.createElement('div');
+    bubble.id = 'notification-guide-tip';
+    bubble.setAttribute('role', 'status');
+    frame.style.cssText = 'position:fixed;z-index:110;pointer-events:none;border-radius:12px;box-shadow:0 0 0 3px #93c5fd,0 0 0 200vmax rgba(4,14,32,.76)';
+    bubble.style.cssText = 'position:fixed;z-index:111;pointer-events:none;background:white;color:#152e52;padding:12px 16px;border-radius:14px;max-width:min(260px,calc(100vw - 32px));font-size:14px;font-weight:600;line-height:1.4;box-shadow:0 4px 18px #07152b55';
+    document.body.append(frame, bubble);
+    let target = settings;
+    function position() {
+      const r = target.getBoundingClientRect();
+      Object.assign(frame.style, {left:r.left+'px', top:r.top+'px', width:r.width+'px', height:r.height+'px'});
+      bubble.style.left = Math.max(12, Math.min(r.right-bubble.offsetWidth, window.innerWidth-bubble.offsetWidth-12))+'px';
+      bubble.style.top = (r.bottom + bubble.offsetHeight + 20 < window.innerHeight ? r.bottom+12 : Math.max(8,r.top-bubble.offsetHeight-12))+'px';
+    }
+    function highlight(message) {
+      bubble.textContent = t(message);
+      target.setAttribute('aria-describedby', bubble.id);
+      target.scrollIntoView({block:'nearest'});
+      target.focus({preventScroll:true});
+      position();
+    }
+    function guard(event) {
+      if (!target.contains(event.target)) { event.preventDefault(); event.stopImmediatePropagation(); }
+    }
+    function keepFocus(event) {
+      if (event.key === 'Tab') { event.preventDefault(); target.focus(); }
+    }
+    notificationGuide = {
+      next() {
+        target.removeAttribute('aria-describedby');
+        target = permissionButton;
+        target.closest('.slide-up')?.getAnimations().forEach(animation => animation.finish());
+        highlight('Bildirim iznini vermek için buraya dokun.');
+      },
+      finish() {
+        target.removeAttribute('aria-describedby');
+        document.removeEventListener('click', guard, true);
+        document.removeEventListener('keydown', keepFocus, true);
+        document.removeEventListener('scroll', position, true);
+        window.removeEventListener('resize', position);
+        frame.remove(); bubble.remove(); notificationGuide = null;
+      }
+    };
+    document.addEventListener('click', guard, true);
+    document.addEventListener('keydown', keepFocus, true);
+    document.addEventListener('scroll', position, true);
+    window.addEventListener('resize', position);
+    highlight('Ödeme günlerinde hatırlatma almak için Ayarlar’a dokun.');
+    localStorage.setItem(GUIDE_SEEN, '1');
+  } catch (error) { notificationGuide?.finish(); }
+}
+
 function requestNotifPermission() {
+  notificationGuide?.finish();
   if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.LocalNotifications) {
     window.Capacitor.Plugins.LocalNotifications.requestPermissions().then(function(res) {
       if (res.display === 'granted') { showToast(t('Bildirim izni verildi')); scheduleDueNotifications(true); }
@@ -1588,9 +1659,11 @@ function openDrivePermission() {
   document.getElementById('modal-drive-permission').classList.remove('hidden');
 }
 function closeDrivePermission() {
+  welcomeGoogleChoice = false;
   document.getElementById('modal-drive-permission').classList.add('hidden');
 }
 function acceptSyncWelcome() {
+  welcomeGoogleChoice = true;
   localStorage.setItem(STORAGE_SYNC_WELCOME, '1');
   document.getElementById('modal-sync-welcome').classList.add('hidden');
   openDrivePermission();
@@ -1598,6 +1671,7 @@ function acceptSyncWelcome() {
 function dismissSyncWelcome() {
   localStorage.setItem(STORAGE_SYNC_WELCOME, '1');
   document.getElementById('modal-sync-welcome').classList.add('hidden');
+  startNotificationGuide();
 }
 function showSyncWelcomeIfNeeded() {
   if (!getSyncMeta().signedIn && !localStorage.getItem(STORAGE_SYNC_WELCOME)) {
@@ -1608,6 +1682,7 @@ function googleSignIn() {
   openDrivePermission();
 }
 async function continueGoogleSignIn() {
+  const guideAfterLogin = welcomeGoogleChoice;
   closeDrivePermission();
   const plugin = googleAuthPlugin();
   if (!plugin || syncRunning || !canChangeRecords()) { showToast(t('Google girişi şu anda kullanılamıyor')); return; }
@@ -1624,6 +1699,7 @@ async function continueGoogleSignIn() {
   } catch (e) { showToast(t('Google girişi tamamlanamadı')); }
   finally { syncRunning = false; if (!connected) setRestoreLock(false); }
   try { if (connected) await syncNow(true); } finally { setRestoreLock(false); }
+  if (connected && guideAfterLogin) startNotificationGuide();
 }
 async function googleSignOut() {
   const plugin = googleAuthPlugin();
@@ -1838,6 +1914,7 @@ function setRestoreLock(locked) {
   updateSyncUI();
 }
 function closeTopModal() {
+  if (notificationGuide) { notificationGuide.finish(); return true; }
   if (restoreLocked) return true;
   const handlers = [
     ['modal-confirm', function() { resolveConfirmation(false); }],
