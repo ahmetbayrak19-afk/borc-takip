@@ -1,0 +1,83 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createApp, debt, backup, seed, plain } = require('./helpers');
+
+function sampleDay() {
+  return {
+    id: 'day1', name: 'Altın günü', startMonth: '2026-11', dueDay: 21, currency: 'GOLD_GRAM',
+    versions: [{ effectiveMonth: '2026-11', slots: [
+      { id: 's1', name: 'Ahmet', amount: 2, isMine: false },
+      { id: 's2', name: 'Gün bende', amount: 2, isMine: true },
+      { id: 's3', name: 'Mehmet', amount: 3, isMine: false }
+    ] }], paidMonths: {}, receivedMonths: {}
+  };
+}
+
+test('gold stays outside cash income while gold debt converts to approximate TRY', () => {
+  const app = createApp();
+  const data = backup([debt({ currency: 'GOLD_GRAM', installmentAmount: 2, totalAmount: 2, installmentCount: 1 })]);
+  data.gold = { gram: 20, quarter: 7, prices: { gram: 5000, quarter: 8500 } };
+  seed(app, data);
+  assert.deepEqual(plain(app.context.getEffectiveIncomeByCurrency('2026-11')), {});
+  assert.equal(app.context.totalInTL({ GOLD_GRAM: 2 }), null, 'TRY conversion preference is intentionally required for summaries');
+  assert.equal(app.context.approximateTL(2, 'GOLD_GRAM'), 10000);
+  assert.equal(app.context.formatMoney(2, 'GOLD_GRAM'), '2 gr');
+});
+
+test('paying a debt with held gold deducts holdings and undo restores them', async () => {
+  const app = createApp();
+  const data = backup([debt({ installmentCount: 1, totalAmount: 100, installmentAmount: 100 })]);
+  data.gold = { gram: 5, quarter: 0, prices: { gram: 5000, quarter: 0 } };
+  seed(app, data);
+  app.context.startPay('debt1', 0, 'full');
+  app.context.confirmPaySource('gold_holdings');
+  app.document.getElementById('gold-payment-type').value = 'gram';
+  app.document.getElementById('gold-payment-amount').value = '1';
+  app.context.submitGoldPayment();
+  assert.equal(app.run('gold.gram'), 4);
+  assert.equal(app.run('payments[0].source'), 'gold_holdings');
+  await app.context.undoPayment(app.run('payments[0].id'));
+  assert.equal(app.run('gold.gram'), 5);
+  assert.equal(app.run('debts[0].paidInstallments'), 0);
+});
+
+test('salary payment of a gold debt uses actual TRY paid, not the approximate quote', () => {
+  const app = createApp();
+  const data = backup([debt({ currency: 'GOLD_GRAM', installmentCount: 1, installmentAmount: 2, totalAmount: 2 })]);
+  data.gold = { gram: 0, quarter: 0, prices: { gram: 5000, quarter: 0 }, updatedAt: null };
+  seed(app, data);
+  app.context.startPay('debt1', 0, 'full');
+  app.context.confirmPaySource('salary');
+  assert.equal(app.document.getElementById('cash-payment-amount').value, 10000);
+  app.document.getElementById('cash-payment-amount').value = '9750';
+  app.context.submitCashPayment();
+  assert.equal(app.run('adjustments[0].amount'), 9750);
+  assert.equal(app.run("adjustments[0].currency"), 'TRY');
+  assert.equal(app.run('payments[0].cashAmount'), 9750);
+});
+
+test('day schedule supports different shares, multiple owned turns and versioned edits', () => {
+  const app = createApp();
+  const data = backup([]); data.days = [sampleDay()]; seed(app, data);
+  const nov = plain(app.context.getDayMonthInfo(app.run('days[0]'), '2026-11'));
+  assert.equal(nov.recipient.name, 'Ahmet');
+  assert.equal(nov.outgoing, 2);
+  const dec = plain(app.context.getDayMonthInfo(app.run('days[0]'), '2026-12'));
+  assert.equal(dec.recipient.isMine, true);
+  assert.equal(dec.outgoing, 0);
+  assert.equal(dec.incoming, 5);
+  app.run("days[0].versions.push({effectiveMonth:'2026-12',slots:[{id:'n1',name:'Gün bende',amount:4,isMine:true},{id:'n2',name:'Veli',amount:1,isMine:false},{id:'n3',name:'Gün bende',amount:2,isMine:true}]});");
+  assert.equal(app.context.getDayMonthInfo(app.run('days[0]'), '2026-11').outgoing, 2, 'past month keeps original version');
+  assert.equal(app.context.getDayMonthInfo(app.run('days[0]'), '2026-12').outgoing, 6, 'new version applies from selected month');
+});
+
+test('gold and day records survive backup validation and sync payload', () => {
+  const app = createApp(); const data = backup([]);
+  data.gold = { gram: 20, quarter: 7, prices: { gram: 5000, quarter: 8500 } };
+  data.days = [sampleDay()];
+  const valid = app.context.validateBackup(data);
+  seed(app, valid);
+  const payload = plain(app.context.buildSyncPayload());
+  assert.equal(payload.gold.gram, 20);
+  assert.equal(payload.days[0].versions[0].slots.length, 3);
+});

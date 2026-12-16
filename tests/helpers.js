@@ -67,13 +67,14 @@ function debt(overrides = {}) {
     totalAmount: 300, installmentCount: 3, paidInstallments: 0, recurring: true, partials: {}, installmentOverrides: {}, ...overrides };
 }
 function backup(debts = [debt()]) {
-  return { version: 4, debts, incomes: [], adjustments: [], payments: [], hiddenNames: [] };
+  return { version: 6, debts, incomes: [], adjustments: [], payments: [], hiddenNames: [], gold: { gram: 0, quarter: 0, prices: { gram: 0, quarter: 0 }, updatedAt: null }, days: [] };
 }
 function plain(value) { return JSON.parse(JSON.stringify(value)); }
 function seed(app, data) {
-  for (const key of ['debts', 'incomes', 'adjustments', 'payments', 'hiddenNames']) {
+  for (const key of ['debts', 'incomes', 'adjustments', 'payments', 'hiddenNames', 'days']) {
     app.run(key + ' = ' + JSON.stringify(data[key] || []) + ';');
   }
+  app.run('gold = ' + JSON.stringify(data.gold || { gram: 0, quarter: 0, prices: { gram: 0, quarter: 0 } }) + ';');
 }
 function connectDrive(app, fetch, meta = {}) {
   app.context.fetch = fetch;

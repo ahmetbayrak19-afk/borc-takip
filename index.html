@@ -164,6 +164,20 @@
     </section>
 
     <section class="mt-6">
+      <div class="flex items-center justify-between mb-3"><h2 class="text-sm font-semibold text-gray-500 uppercase tracking-wide">Altınlarım</h2><button onclick="openGoldModal()" class="text-xs text-amber-700 font-semibold">Düzenle</button></div>
+      <div class="rounded-2xl bg-gradient-to-r from-amber-50 to-yellow-50 border border-amber-200 p-4 card-shadow">
+        <div class="grid grid-cols-2 gap-3"><div><p class="text-xs text-amber-700">Gram</p><p id="gold-gram-total" class="font-bold text-lg text-gray-900">0 gr</p></div><div><p class="text-xs text-amber-700">Çeyrek</p><p id="gold-quarter-total" class="font-bold text-lg text-gray-900">0 çeyrek</p></div></div>
+        <p id="gold-value-note" class="text-xs text-gray-500 mt-2"></p>
+      </div>
+    </section>
+
+    <section class="mt-6">
+      <div class="flex items-center justify-between mb-3"><h2 class="text-sm font-semibold text-gray-500 uppercase tracking-wide">Günlerim</h2><button onclick="openDayModal()" class="text-xs text-amber-700 font-semibold">Gün Ekle</button></div>
+      <div id="day-list" class="space-y-3"></div>
+      <div id="day-empty" class="bg-white rounded-xl p-4 card-shadow text-center text-gray-400 text-sm hidden">Henüz gün eklenmedi.</div>
+    </section>
+
+    <section class="mt-6">
       <div class="flex items-center justify-between mb-3 gap-2">
         <h2 class="text-sm font-semibold text-gray-500 uppercase tracking-wide">Borç Bilgileriniz</h2>
         <div class="flex items-center gap-2 shrink-0">
@@ -184,13 +198,42 @@
   </main>
 
   <div id="bottom-actions" class="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 p-4 safe-bottom z-30">
-    <div class="max-w-lg mx-auto grid grid-cols-2 gap-3">
-      <button id="btn-add-debt" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3.5 rounded-xl shadow-lg transition flex items-center justify-center gap-2">
-        <i class="fas fa-plus"></i> Borç Ekle
+    <div class="max-w-lg mx-auto grid grid-cols-4 gap-2">
+      <button id="btn-add-debt" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-xl shadow-lg transition flex flex-col items-center justify-center gap-1">
+        <i class="fas fa-plus"></i><span class="text-xs">Borç Ekle</span>
       </button>
-      <button id="btn-add-income" class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-3.5 rounded-xl shadow-lg transition flex items-center justify-center gap-2">
-        <i class="fas fa-plus"></i> Gelir Ekle
+      <button id="btn-add-income" class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-3 rounded-xl shadow-lg transition flex flex-col items-center justify-center gap-1">
+        <i class="fas fa-plus"></i><span class="text-xs">Gelir Ekle</span>
       </button>
+      <button id="btn-gold" onclick="openGoldModal()" class="bg-amber-500 hover:bg-amber-600 text-white font-semibold py-3 rounded-xl shadow-lg transition flex flex-col items-center justify-center gap-1"><i class="fas fa-coins"></i><span class="text-xs">Altın</span></button>
+      <button id="btn-day" onclick="openDayModal()" class="bg-orange-600 hover:bg-orange-700 text-white font-semibold py-3 rounded-xl shadow-lg transition flex flex-col items-center justify-center gap-1"><i class="fas fa-people-group"></i><span class="text-xs">Gün</span></button>
+    </div>
+  </div>
+
+  <div id="modal-gold" class="fixed inset-0 z-[57] hidden">
+    <div class="absolute inset-0 bg-black/40" onclick="closeGoldModal()"></div>
+    <div class="absolute bottom-0 left-0 right-0 bg-[#fffaf0] rounded-t-3xl slide-up p-5 max-h-[90vh] overflow-y-auto">
+      <div class="flex justify-between items-center mb-4"><h2 class="font-bold text-lg">Altınlarım</h2><button onclick="closeGoldModal()" class="text-gray-500">Kapat</button></div>
+      <form id="form-gold" class="space-y-4">
+        <div class="grid grid-cols-2 gap-3"><div><label class="block text-sm text-gray-600 mb-1">Elimdeki gram</label><input id="gold-gram" type="number" min="0" step="0.001" class="w-full border rounded-xl px-3 py-3"></div><div><label class="block text-sm text-gray-600 mb-1">Elimdeki çeyrek</label><input id="gold-quarter" type="number" min="0" step="1" class="w-full border rounded-xl px-3 py-3"></div></div>
+        <div class="rounded-xl bg-white border border-amber-100 p-3"><p class="font-semibold text-sm">Yaklaşık TL fiyatı</p><p class="text-xs text-gray-500 mt-1 mb-3">Borçları TL olarak göstermek içindir; istediğin zaman değiştirebilirsin.</p><div class="grid grid-cols-2 gap-3"><input id="gold-gram-price" type="number" min="0" step="0.01" placeholder="1 gram TL" class="w-full border rounded-xl px-3 py-3"><input id="gold-quarter-price" type="number" min="0" step="0.01" placeholder="1 çeyrek TL" class="w-full border rounded-xl px-3 py-3"></div></div>
+        <button class="w-full rounded-xl bg-amber-500 text-white font-semibold py-3.5">Kaydet</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="modal-day" class="fixed inset-0 z-[57] hidden">
+    <div class="absolute inset-0 bg-black/40" onclick="closeDayModal()"></div>
+    <div class="absolute bottom-0 left-0 right-0 bg-[#fffaf0] rounded-t-3xl slide-up max-h-[94vh] overflow-y-auto">
+      <div class="sticky top-0 bg-[#fffaf0] px-5 py-4 border-b border-amber-100 flex justify-between"><button onclick="closeDayModal()" class="text-gray-500"><i class="fas fa-arrow-left"></i></button><h2 id="day-modal-title" class="font-bold text-lg">Yeni Gün Ekle</h2><div class="w-5"></div></div>
+      <form id="form-day" class="p-5 space-y-4">
+        <div><label class="block text-sm text-gray-600 mb-1">Gün adı</label><input id="day-name" required placeholder="Örn: Altın günü" class="w-full border rounded-xl px-3 py-3"></div>
+        <div class="grid grid-cols-2 gap-3"><div><label class="block text-sm text-gray-600 mb-1">Başlangıç ayı</label><input id="day-start" type="month" required class="w-full border rounded-xl px-3 py-3"></div><div><label class="block text-sm text-gray-600 mb-1">Ödeme günü</label><input id="day-due-day" type="number" min="1" max="31" required class="w-full border rounded-xl px-3 py-3"></div></div>
+        <div class="grid grid-cols-2 gap-3"><div><label class="block text-sm text-gray-600 mb-1">Tür</label><select id="day-currency" class="w-full border rounded-xl px-3 py-3 bg-white"></select></div><div><label class="block text-sm text-gray-600 mb-1">Kaç sıra?</label><input id="day-count" type="number" min="2" max="24" onchange="setDaySlotCount()" class="w-full border rounded-xl px-3 py-3"></div></div>
+        <div id="day-effective-wrap" class="hidden"><label class="block text-sm text-gray-600 mb-1">Değişiklik hangi aydan başlasın?</label><input id="day-effective" type="month" class="w-full border rounded-xl px-3 py-3"><p class="text-xs text-gray-500 mt-1">Eski aylar değişmez. Bu ay ve sonrası yeni sıraya göre hesaplanır.</p></div>
+        <div id="day-slots" class="space-y-3"></div>
+        <button class="w-full rounded-xl bg-orange-600 text-white font-semibold py-3.5">Kaydet</button>
+      </form>
     </div>
   </div>
 
@@ -340,7 +383,29 @@
           <p class="text-xs text-gray-500">Kayıtlı gelire dokunulmaz, durum iyileşir</p>
         </div>
       </button>
+      <button onclick="confirmPaySource('gold_holdings')" class="w-full flex items-center gap-3 p-4 rounded-xl bg-amber-50 hover:bg-amber-100 text-left mb-2 border border-amber-100">
+        <i class="fas fa-coins text-amber-600 text-xl"></i>
+        <div><p class="font-semibold text-gray-900">Eldeki altınla ödedim</p><p class="text-xs text-gray-500">Seçtiğin altın miktarı Altınlarım'dan düşer</p></div>
+      </button>
       <button onclick="closePaySourceModal()" class="w-full mt-2 py-3 text-gray-600">İptal</button>
+    </div>
+  </div>
+
+  <div id="modal-gold-payment" class="fixed inset-0 z-[58] hidden">
+    <div class="absolute inset-0 bg-black/40" onclick="closeGoldPaymentModal()"></div>
+    <div class="absolute bottom-0 left-0 right-0 bg-white rounded-t-3xl slide-up p-5">
+      <h2 class="font-bold text-lg mb-4">Kullanılan altın</h2>
+      <div class="grid grid-cols-2 gap-3"><select id="gold-payment-type" class="border rounded-xl px-3 py-3 bg-white"><option value="gram">Gram</option><option value="quarter">Çeyrek</option></select><input id="gold-payment-amount" type="number" min="0.001" step="0.001" placeholder="Miktar" class="border rounded-xl px-3 py-3"></div>
+      <button onclick="submitGoldPayment()" class="w-full mt-4 bg-amber-500 text-white font-semibold py-3.5 rounded-xl">Ödemeyi kaydet</button><button onclick="closeGoldPaymentModal()" class="w-full mt-2 py-3 text-gray-600">İptal</button>
+    </div>
+  </div>
+
+  <div id="modal-cash-payment" class="fixed inset-0 z-[58] hidden">
+    <div class="absolute inset-0 bg-black/40" onclick="closeCashPaymentModal()"></div>
+    <div class="absolute bottom-0 left-0 right-0 bg-white rounded-t-3xl slide-up p-5">
+      <h2 class="font-bold text-lg">Gerçekte kaç TL ödedin?</h2><p class="text-sm text-gray-500 mt-1 mb-4">Bu tutar aylık maaş hesabından düşecek. Yaklaşık değeri istersen değiştirebilirsin.</p>
+      <input id="cash-payment-amount" type="number" min="0.01" step="0.01" placeholder="Ödenen TL" class="w-full border rounded-xl px-4 py-3">
+      <button onclick="submitCashPayment()" class="w-full mt-4 bg-blue-600 text-white font-semibold py-3.5 rounded-xl">Devam</button><button onclick="closeCashPaymentModal()" class="w-full mt-2 py-3 text-gray-600">İptal</button>
     </div>
   </div>
 
