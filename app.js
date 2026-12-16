@@ -1853,21 +1853,6 @@ function closeTopModal() {
   }
   return false;
 }
-function hideSplash() {
-  const splash = document.getElementById('splash');
-  const root = document.getElementById('app-root');
-  if (splash) {
-    splash.classList.add('fade-out');
-    setTimeout(function() {
-      splash.style.display = 'none';
-      document.body.classList.add('app-ready');
-      if (root) root.classList.add('visible');
-    }, 550);
-  } else {
-    document.body.classList.add('app-ready');
-    if (root) root.classList.add('visible');
-  }
-}
 if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
   window.Capacitor.Plugins.App.addListener('appStateChange', function(state) {
     if (state && state.isActive) { syncNow(false); refreshRates(); scheduleDueNotifications(); }
@@ -1944,5 +1929,5 @@ document.addEventListener('DOMContentLoaded', function() {
   }
   const pickBtn = document.getElementById('btn-pick-name');
   if (pickBtn) pickBtn.addEventListener('click', openNamePicker);
-  setTimeout(hideSplash, 1200);
+
 });
