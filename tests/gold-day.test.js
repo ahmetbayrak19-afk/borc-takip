@@ -137,3 +137,58 @@ test('gold day obligation is counted in monthly TRY summaries at the current gol
   assert.equal(summary.thisMonth.TRY, 12000);
   assert.equal(summary.thisMonth.GOLD_GRAM, undefined);
 });
+
+
+test('edited day version starts its own month sequence and can extend the schedule', () => {
+  const app = createApp();
+  const data = backup([]); data.days = [sampleDay()]; seed(app, data);
+  app.run("days[0].versions.push({effectiveMonth:'2027-01',currency:'GOLD_GRAM',dueDay:21,slots:[{id:'a',name:'Yeni 1',amount:2,isMine:false},{id:'b',name:'Gün bende',amount:2,isMine:true},{id:'c',name:'Yeni 3',amount:2,isMine:false},{id:'d',name:'Yeni 4',amount:2,isMine:false}]});");
+  assert.equal(app.context.getDayMonthInfo(app.run('days[0]'), '2027-01').recipient.name, 'Yeni 1');
+  assert.equal(app.context.getDayMonthInfo(app.run('days[0]'), '2027-04').recipient.name, 'Yeni 4');
+  assert.equal(app.context.dayScheduleLastMonth(app.run('days[0]')), '2027-04');
+});
+
+test('partial day payment leaves only the unpaid remainder', () => {
+  const app = createApp({ now: '2026-11-05T09:00:00Z' });
+  const data = backup([]); data.days = [sampleDay()]; seed(app, data);
+  const item = app.context.getDayInstallments()[0];
+  app.context.startPay(item.debtId, item.installmentIndex, 'partial');
+  app.document.getElementById('partial-amount').value = '1';
+  app.context.submitPartialAmount();
+  app.context.confirmPaySource('extra');
+  const remaining = app.context.getDayInstallments().find(x => x.monthKey === '2026-11');
+  assert.equal(remaining.amount, 1);
+  assert.equal(remaining.partialPaid, 1);
+});
+
+test('gold obligation cannot be closed with less held gold than the selected payment amount', () => {
+  const app = createApp();
+  const data = backup([debt({ currency:'GOLD_GRAM', installmentCount:1, installmentAmount:2, totalAmount:2 })]);
+  data.gold = { gram: 10, quarter: 0, prices:{gram:6000,quarter:10000}, updatedAt:null }; seed(app,data);
+  app.context.startPay('debt1',0,'full');
+  app.context.confirmPaySource('gold_holdings');
+  app.document.getElementById('gold-payment-type').value='gram';
+  app.document.getElementById('gold-payment-amount').value='0.25';
+  app.context.submitGoldPayment();
+  assert.equal(app.run('debts[0].paidInstallments'),0);
+  assert.equal(app.run('gold.gram'),10);
+});
+
+test('day receipt undo uses the currency stored at receipt time after future day edits', async () => {
+  const app = createApp({ now:'2026-12-10T09:00:00Z' });
+  const data=backup([]); data.days=[sampleDay()]; data.gold={gram:1,quarter:10,prices:{gram:6000,quarter:10000},updatedAt:null}; seed(app,data);
+  await app.context.receiveDay('day1','2026-12');
+  app.run("days[0].versions.push({effectiveMonth:'2027-01',currency:'GOLD_QUARTER',dueDay:21,slots:[{id:'q1',name:'Gün bende',amount:1,isMine:true},{id:'q2',name:'Ali',amount:1,isMine:false}]});");
+  await app.context.undoDayReceipt('day1','2026-12');
+  assert.equal(app.run('gold.gram'),1);
+  assert.equal(app.run('gold.quarter'),10);
+});
+
+test('backup rejects a day without any owned turn and fractional quarter holdings', () => {
+  const app=createApp();
+  const data=backup([]); data.days=[sampleDay()];
+  data.days[0].versions[0].slots.forEach(s => s.isMine=false);
+  assert.throws(() => app.context.validateBackup(data));
+  const data2=backup([]); data2.gold.quarter=0.5;
+  assert.throws(() => app.context.validateBackup(data2));
+});

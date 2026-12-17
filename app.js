@@ -131,6 +131,7 @@ function fillCurrencySelects() {
   });
 }
 function isGoldCurrency(code) { return code === 'GOLD_GRAM' || code === 'GOLD_QUARTER'; }
+function isWholeQuarter(value) { return Number.isInteger(Number(value)) && Number(value) >= 0; }
 function goldKeyForCurrency(code) { return code === 'GOLD_QUARTER' ? 'quarter' : 'gram'; }
 function goldPrice(code) {
   const key = goldKeyForCurrency(code);
@@ -263,6 +264,15 @@ function normalizeRecords(data) {
   result.gold = Object.assign({ gram: 0, quarter: 0, prices: { gram: 0, quarter: 0 }, updatedAt: null }, result.gold || {});
   result.gold.prices = Object.assign({ gram: 0, quarter: 0 }, result.gold.prices || {});
   result.days = Array.isArray(result.days) ? result.days : [];
+  result.days.forEach(function(day) {
+    day.paidMonths = day.paidMonths && typeof day.paidMonths === 'object' ? day.paidMonths : {};
+    day.receivedMonths = day.receivedMonths && typeof day.receivedMonths === 'object' ? day.receivedMonths : {};
+    day.versions = Array.isArray(day.versions) ? day.versions : [];
+    day.versions.forEach(function(version) {
+      if (!version.currency) version.currency = day.currency || 'GOLD_GRAM';
+      if (!version.dueDay) version.dueDay = day.dueDay || 1;
+    });
+  });
   result.debts.forEach(function(d) {
     if (!d.currency) d.currency = 'TRY';
     if (!d.installmentCount) d.installmentCount = 1;
@@ -387,29 +397,64 @@ function dayVersionForMonth(day, monthKey) {
   return (day.versions || []).filter(function(v) { return v.effectiveMonth <= monthKey; })
     .sort(function(a, b) { return b.effectiveMonth.localeCompare(a.effectiveMonth); })[0] || null;
 }
+function dayScheduleLastMonth(day) {
+  let last = null;
+  (day.versions || []).forEach(function(v) {
+    if (!v || !Array.isArray(v.slots) || !v.slots.length || !/^\d{4}-\d{2}$/.test(v.effectiveMonth || '')) return;
+    const end = addMonths(v.effectiveMonth + '-01', v.slots.length - 1).substring(0, 7);
+    if (!last || end > last) last = end;
+  });
+  return last;
+}
+function latestProcessedDayMonth(day) {
+  const keys = Object.keys(day.paidMonths || {}).concat(Object.keys(day.receivedMonths || {})).filter(function(k) { return /^\d{4}-\d{2}$/.test(k); });
+  return keys.length ? keys.sort().pop() : null;
+}
+function dayPaidAmount(day, monthKey, fullAmount) {
+  const record = day.paidMonths && day.paidMonths[monthKey];
+  if (!record) return 0;
+  if (record === true) return Number(fullAmount) || 0;
+  return Math.max(0, Number(record.amount) || 0);
+}
 function getDayMonthInfo(day, monthKey) {
-  const offset = monthDiff(day.startMonth, monthKey);
+  if (monthDiff(day.startMonth, monthKey) < 0) return null;
   const version = dayVersionForMonth(day, monthKey);
-  if (offset < 0 || !version || !version.slots.length || offset >= version.slots.length) return null;
-  const recipient = version.slots[offset % version.slots.length];
+  if (!version || !Array.isArray(version.slots) || !version.slots.length) return null;
+  const localOffset = monthDiff(version.effectiveMonth, monthKey);
+  if (localOffset < 0 || localOffset >= version.slots.length) return null;
+  const recipient = version.slots[localOffset];
   const mine = version.slots.filter(function(s) { return s.isMine; });
   const outgoing = mine.reduce(function(sum, s) { return sum + (s.id === recipient.id ? 0 : Number(s.amount || 0)); }, 0);
   const incoming = recipient.isMine ? version.slots.reduce(function(sum, s) { return sum + (s.id === recipient.id ? 0 : Number(s.amount || 0)); }, 0) : 0;
-  return { offset: offset, version: version, recipient: recipient, outgoing: Math.round(outgoing * 1000) / 1000, incoming: Math.round(incoming * 1000) / 1000 };
+  return {
+    offset: monthDiff(day.startMonth, monthKey),
+    localOffset: localOffset,
+    version: version,
+    recipient: recipient,
+    outgoing: Math.round(outgoing * 1000) / 1000,
+    incoming: Math.round(incoming * 1000) / 1000,
+    currency: version.currency || day.currency || 'GOLD_GRAM',
+    dueDay: Number(version.dueDay || day.dueDay || 1)
+  };
 }
 function getDayInstallments() {
   const result = [];
   days.forEach(function(day) {
-    const maxSlots = Math.max.apply(null, [0].concat((day.versions || []).map(function(v) { return v.slots.length; })));
-    for (let i = 0; i < maxSlots; i++) {
+    const lastMonth = dayScheduleLastMonth(day);
+    if (!lastMonth) return;
+    const totalMonths = monthDiff(day.startMonth, lastMonth) + 1;
+    for (let i = 0; i < totalMonths; i++) {
       const monthKey = addMonths(day.startMonth + '-01', i).substring(0, 7);
       const info = getDayMonthInfo(day, monthKey);
-      if (!info || info.outgoing <= 0 || (day.paidMonths && day.paidMonths[monthKey])) continue;
+      if (!info || info.outgoing <= 0) continue;
+      const paid = Math.min(info.outgoing, dayPaidAmount(day, monthKey, info.outgoing));
+      const remaining = Math.max(0, Math.round((info.outgoing - paid) * 1000) / 1000);
+      if (remaining <= 0) continue;
       result.push({
         debtId: 'day_' + day.id + '_' + monthKey.replace('-', ''), dayId: day.id, isDay: true, monthKey: monthKey,
-        name: day.name + ' · ' + (info.recipient.isMine ? t('Gün bende') : info.recipient.name), amount: info.outgoing,
-        fullAmount: info.outgoing, partialPaid: 0, dueDate: dateForMonthDay(monthKey, day.dueDay),
-        installmentLabel: (i + 1) + '/' + info.version.slots.length, installmentIndex: i, currency: day.currency
+        name: day.name + ' · ' + (info.recipient.isMine ? t('Gün bende') : info.recipient.name), amount: remaining,
+        fullAmount: info.outgoing, partialPaid: paid, dueDate: dateForMonthDay(monthKey, info.dueDay),
+        installmentLabel: (i + 1) + '/' + totalMonths, installmentIndex: i, currency: info.currency
       });
     }
   });
@@ -722,7 +767,8 @@ function renderIncomes() {
     else if (canReceive) action = '<button type="button" onclick="receiveDay(\'' + day.id + '\', \'' + monthKey + '\')" class="rounded-lg bg-amber-500 text-white px-3 py-2 text-xs font-semibold">' + t('Altınları aldım') + '</button>';
     const el = document.createElement('div');
     el.className = 'bg-amber-50 rounded-xl p-3.5 card-shadow fade-in border border-amber-100';
-    el.innerHTML = '<div class="flex items-center gap-3"><div class="w-10 h-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0"><i class="fas fa-people-group" aria-hidden="true"></i></div><div class="min-w-0 flex-1"><p class="font-medium text-gray-900 truncate">' + escapeHtml(day.name) + ' · ' + t('Gün bende') + '</p><p class="font-semibold text-amber-700">' + formatMoney(info.incoming, day.currency) + '</p><p class="text-xs text-gray-500">' + t('Altın tahsilatı · TL toplamına eklenmez') + '</p></div><div class="shrink-0">' + action + '</div></div>';
+    const receiptCurrency = (receipt && receipt.currency) || info.currency || day.currency;
+    el.innerHTML = '<div class="flex items-center gap-3"><div class="w-10 h-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0"><i class="fas fa-people-group" aria-hidden="true"></i></div><div class="min-w-0 flex-1"><p class="font-medium text-gray-900 truncate">' + escapeHtml(day.name) + ' · ' + t('Gün bende') + '</p><p class="font-semibold text-amber-700">' + formatMoney(receipt ? receipt.amount : info.incoming, receiptCurrency) + '</p><p class="text-xs text-gray-500">' + t('Altın tahsilatı · TL toplamına eklenmez') + '</p></div><div class="shrink-0">' + action + '</div></div>';
     list.appendChild(el);
   });
 }
@@ -764,7 +810,7 @@ function closeGoldModal() { document.getElementById('modal-gold').classList.add(
 function saveGold(event) {
   event.preventDefault();
   const next = { gram: Number(document.getElementById('gold-gram').value) || 0, quarter: Number(document.getElementById('gold-quarter').value) || 0, prices: { gram: goldPrice('GOLD_GRAM'), quarter: goldPrice('GOLD_QUARTER') }, updatedAt: new Date().toISOString() };
-  if ([next.gram, next.quarter, next.prices.gram, next.prices.quarter].some(function(v) { return v < 0; })) { showToast(t('Geçerli tutar girin')); return; }
+  if ([next.gram, next.quarter, next.prices.gram, next.prices.quarter].some(function(v) { return v < 0; }) || !isWholeQuarter(next.quarter)) { showToast(t('Çeyrek altın tam adet olmalı')); return; }
   if (!commitData({ gold: next })) return;
   closeGoldModal(); renderAll(); showToast(t('Altınlarım güncellendi'));
 }
@@ -780,53 +826,94 @@ function openGoldDebt(direction) {
 function renderGoldReceivables() {
   const list = document.getElementById('gold-receivables'), wrap = document.getElementById('gold-receivables-wrap');
   if (!list || !wrap) return;
-  const remainingTotal = function(debt) {
-    let total = 0;
-    for (let i = 0; i < (debt.installmentCount || 1); i++) total += installmentRemaining(debt, i);
-    return total;
-  };
-  const rows = debts.filter(function(d) { return d.direction === 'receivable' && (remainingTotal(d) > 0 || d.goldCollection); });
-  wrap.classList.toggle('hidden', !rows.length); list.innerHTML = '';
-  rows.forEach(function(debt) {
+  const rows = [];
+  debts.filter(function(d) { return d.direction === 'receivable' && isGoldCurrency(d.currency); }).forEach(function(debt) {
     if (debt.goldCollection) {
-      const row = document.createElement('div'); row.className = 'rounded-xl bg-emerald-50 border border-emerald-100 p-3 flex items-center justify-between gap-2';
-      row.innerHTML = '<div class="min-w-0"><p class="font-semibold truncate">' + escapeHtml(debt.name) + '</p><p class="text-xs text-emerald-700"><i class="fas fa-check mr-1"></i>' + t('Tahsil edildi: {amount}', { amount: formatMoney(debt.goldCollection.amount, debt.currency) }) + '</p></div><button onclick="undoGoldReceivable(\'' + debt.id + '\')" class="text-xs text-gray-500 underline px-2 py-2">' + t('Geri al') + '</button>';
-      list.appendChild(row); return;
+      rows.push({ debt: debt, legacy: true, collection: debt.goldCollection, index: -1 });
+      return;
     }
-    const total = remainingTotal(debt);
-    const row = document.createElement('div'); row.className = 'rounded-xl bg-white border border-emerald-100 p-3 flex items-center justify-between gap-2';
-    row.innerHTML = '<div class="min-w-0"><p class="font-semibold truncate">' + escapeHtml(debt.name) + '</p><p class="text-xs text-gray-500">' + formatMoney(total, debt.currency) + '</p></div><button onclick="collectGoldReceivable(\'' + debt.id + '\')" class="text-xs bg-emerald-100 text-emerald-700 rounded-lg px-3 py-2 font-semibold">' + t('Tahsil et') + '</button>';
+    const count = debt.installmentCount || 1;
+    for (let i = 0; i < count; i++) {
+      const dueDate = (debt.installmentOverrides && debt.installmentOverrides[i] && debt.installmentOverrides[i].dueDate) || addMonths(debt.startDate, i);
+      const collection = debt.goldCollections && debt.goldCollections[i];
+      const remaining = installmentRemaining(debt, i);
+      if (remaining > 0 || collection) rows.push({ debt: debt, index: i, dueDate: dueDate, remaining: remaining, collection: collection || null });
+    }
+  });
+  wrap.classList.toggle('hidden', !rows.length);
+  list.innerHTML = '';
+  rows.forEach(function(rowData) {
+    const debt = rowData.debt;
+    const row = document.createElement('div');
+    const dueText = rowData.dueDate ? monthTitleFromKey(rowData.dueDate.substring(0, 7)) : '';
+    if (rowData.legacy) {
+      row.className = 'rounded-xl bg-emerald-50 border border-emerald-100 p-3 flex items-center justify-between gap-2';
+      row.innerHTML = '<div class="min-w-0"><p class="font-semibold truncate">' + escapeHtml(debt.name) + '</p><p class="text-xs text-emerald-700"><i class="fas fa-check mr-1"></i>' + t('Tahsil edildi: {amount}', { amount: formatMoney(rowData.collection.amount, debt.currency) }) + '</p></div><button onclick="undoGoldReceivable(\'' + debt.id + '\', -1)" class="text-xs text-gray-500 underline px-2 py-2">' + t('Geri al') + '</button>';
+      list.appendChild(row);
+      return;
+    }
+    if (rowData.collection) {
+      row.className = 'rounded-xl bg-emerald-50 border border-emerald-100 p-3 flex items-center justify-between gap-2';
+      const cc = rowData.collection.currency || debt.currency;
+      row.innerHTML = '<div class="min-w-0"><p class="font-semibold truncate">' + escapeHtml(debt.name) + '</p><p class="text-xs text-gray-500">' + escapeHtml(dueText) + '</p><p class="text-xs text-emerald-700"><i class="fas fa-check mr-1"></i>' + t('Tahsil edildi: {amount}', { amount: formatMoney(rowData.collection.amount, cc) }) + '</p></div><button onclick="undoGoldReceivable(\'' + debt.id + '\', ' + rowData.index + ')" class="text-xs text-gray-500 underline px-2 py-2">' + t('Geri al') + '</button>';
+    } else {
+      row.className = 'rounded-xl bg-white border border-emerald-100 p-3 flex items-center justify-between gap-2';
+      row.innerHTML = '<div class="min-w-0"><p class="font-semibold truncate">' + escapeHtml(debt.name) + '</p><p class="text-xs text-gray-500">' + escapeHtml(dueText) + ' · ' + formatMoney(rowData.remaining, debt.currency) + '</p></div><button onclick="collectGoldReceivable(\'' + debt.id + '\', ' + rowData.index + ')" class="text-xs bg-emerald-100 text-emerald-700 rounded-lg px-3 py-2 font-semibold">' + t('Tahsil et') + '</button>';
+    }
     list.appendChild(row);
   });
 }
-async function collectGoldReceivable(id) {
+async function collectGoldReceivable(id, installmentIndex) {
   if (!canChangeRecords()) return;
   const original = debts.find(function(d) { return d.id === id && d.direction === 'receivable'; });
   if (!original || !isGoldCurrency(original.currency)) return;
-  const debt = copyRecords(original); let amount = 0;
-  for (let i = 0; i < (debt.installmentCount || 1); i++) amount += installmentRemaining(debt, i);
+  const debt = normalizeDebtPayments(copyRecords(original));
+  const idx = Number.isInteger(installmentIndex) ? installmentIndex : 0;
+  if (idx < 0 || idx >= (debt.installmentCount || 1)) return;
+  const amount = installmentRemaining(debt, idx);
+  if (!(amount > 0)) return;
+  const dueDate = (debt.installmentOverrides && debt.installmentOverrides[idx] && debt.installmentOverrides[idx].dueDate) || addMonths(debt.startDate, idx);
   if (!(await requestConfirmation('“{name}” için {amount} altınlarına eklensin mi?', { name: debt.name, amount: formatMoney(amount, debt.currency) }, { title: 'Altın alacağını tahsil et', accept: 'Altınları aldım', tone: 'income' })) || !canChangeRecords()) return;
-  const previousPaidInstallments = debt.paidInstallments || 0;
-  const previousPartials = copyRecords(debt.partials || {});
-  debt.paidInstallments = debt.installmentCount || 1; debt.paymentModel = 1; debt.partials = debt.partials || {};
-  for (let i = 0; i < debt.paidInstallments; i++) debt.partials[i] = installmentFullAmount(debt, i);
-  debt.goldCollection = { amount: amount, key: goldKeyForCurrency(debt.currency), receivedAt: new Date().toISOString(), previousPaidInstallments: previousPaidInstallments, previousPartials: previousPartials };
-  const nextGold = copyRecords(gold), key = goldKeyForCurrency(debt.currency);
+  debt.goldCollections = debt.goldCollections || {};
+  const previousPartial = Number(debt.partials && debt.partials[idx]) || 0;
+  debt.partials[idx] = installmentFullAmount(debt, idx);
+  recomputePaidInstallments(debt);
+  const key = goldKeyForCurrency(debt.currency);
+  debt.goldCollections[idx] = { amount: amount, key: key, currency: debt.currency, dueDate: dueDate, receivedAt: new Date().toISOString(), previousPartial: previousPartial };
+  const nextGold = copyRecords(gold);
   nextGold[key] = Math.round((Number(nextGold[key]) + amount) * 1000) / 1000;
   if (!commitData({ debts: debts.map(function(d) { return d.id === id ? debt : d; }), gold: nextGold })) return;
   renderAll(); showToast(t('Altın alacağı birikime eklendi'));
 }
-async function undoGoldReceivable(id) {
+async function undoGoldReceivable(id, installmentIndex) {
   if (!canChangeRecords()) return;
-  const original = debts.find(function(d) { return d.id === id && d.direction === 'receivable' && d.goldCollection; });
+  const original = debts.find(function(d) { return d.id === id && d.direction === 'receivable'; });
   if (!original) return;
-  const collection = original.goldCollection;
+  if (installmentIndex === -1 && original.goldCollection) {
+    const collection = original.goldCollection;
+    if (Number(gold[collection.key] || 0) < Number(collection.amount || 0)) { showToast(t('Geri almak için Altınlarımda yeterli miktar yok')); return; }
+    if (!(await requestConfirmation('“{name}” tahsilatı geri alınsın mı? Eklenen {amount} Altınlarım bölümünden düşer.', { name: original.name, amount: formatMoney(collection.amount, collection.currency || original.currency) }, { title: 'Tahsilatı geri al', accept: 'Geri al' })) || !canChangeRecords()) return;
+    const debt = copyRecords(original);
+    debt.paidInstallments = collection.previousPaidInstallments || 0;
+    debt.partials = copyRecords(collection.previousPartials || {});
+    delete debt.goldCollection;
+    const nextGold = copyRecords(gold);
+    nextGold[collection.key] = Math.round((Number(nextGold[collection.key]) - Number(collection.amount)) * 1000) / 1000;
+    if (!commitData({ debts: debts.map(function(d) { return d.id === id ? debt : d; }), gold: nextGold })) return;
+    renderAll(); showToast(t('Tahsilat geri alındı')); return;
+  }
+  const idx = Number(installmentIndex);
+  const collection = original.goldCollections && original.goldCollections[idx];
+  if (!collection) return;
   if (Number(gold[collection.key] || 0) < Number(collection.amount || 0)) { showToast(t('Geri almak için Altınlarımda yeterli miktar yok')); return; }
-  if (!(await requestConfirmation('“{name}” tahsilatı geri alınsın mı? Eklenen {amount} Altınlarım bölümünden düşer.', { name: original.name, amount: formatMoney(collection.amount, original.currency) }, { title: 'Tahsilatı geri al', accept: 'Geri al' })) || !canChangeRecords()) return;
+  if (!(await requestConfirmation('“{name}” tahsilatı geri alınsın mı? Eklenen {amount} Altınlarım bölümünden düşer.', { name: original.name, amount: formatMoney(collection.amount, collection.currency || original.currency) }, { title: 'Tahsilatı geri al', accept: 'Geri al' })) || !canChangeRecords()) return;
   const debt = copyRecords(original);
-  debt.paidInstallments = collection.previousPaidInstallments || 0;
-  debt.partials = copyRecords(collection.previousPartials || {});
-  delete debt.goldCollection;
+  debt.partials = debt.partials || {};
+  if (Number(collection.previousPartial || 0) > 0) debt.partials[idx] = Number(collection.previousPartial);
+  else delete debt.partials[idx];
+  debt.goldCollections = debt.goldCollections || {};
+  delete debt.goldCollections[idx];
+  recomputePaidInstallments(debt);
   const nextGold = copyRecords(gold);
   nextGold[collection.key] = Math.round((Number(nextGold[collection.key]) - Number(collection.amount)) * 1000) / 1000;
   if (!commitData({ debts: debts.map(function(d) { return d.id === id ? debt : d; }), gold: nextGold })) return;
@@ -836,19 +923,32 @@ function renderDays() {
   const list = document.getElementById('gold-days-list'), wrap = document.getElementById('gold-days-wrap');
   if (!list) return;
   list.innerHTML = '';
-  wrap.classList.toggle('hidden', !days.length); if (!days.length) return;
+  wrap.classList.toggle('hidden', !days.length);
+  if (!days.length) return;
   const selectedKey = getMonthKeyForOffset(getFilterMonthOffset(currentFilter));
-  days.forEach(function(day) {
+  const ordered = days.slice().sort(function(a, b) {
+    const ad = dayScheduleLastMonth(a), bd = dayScheduleLastMonth(b);
+    const ac = ad && selectedKey > ad, bc = bd && selectedKey > bd;
+    return Number(ac) - Number(bc) || String(a.name).localeCompare(String(b.name), getLocale());
+  });
+  ordered.forEach(function(day) {
     const info = getDayMonthInfo(day, selectedKey);
+    const lastMonth = dayScheduleLastMonth(day);
+    const completed = !!lastMonth && selectedKey > lastMonth;
     const card = document.createElement('div');
-    card.className = 'rounded-xl bg-white p-3 border border-orange-100';
-    if (!info) {
-      card.innerHTML = '<div class="flex justify-between gap-3"><div><p class="font-semibold">' + escapeHtml(day.name) + '</p><p class="text-xs text-gray-500 mt-1">' + t('Bu ay için sıra yok') + '</p></div><button onclick="openDayModal(\'' + day.id + '\')" class="text-xs text-amber-700">' + t('Günü düzenle') + '</button></div>';
+    card.className = 'rounded-xl bg-white p-3 border border-orange-100' + (completed ? ' opacity-70' : '');
+    let body = '';
+    if (completed) {
+      body = '<p class="text-xs text-emerald-700 mt-1"><i class="fas fa-check mr-1"></i>' + t('Tamamlandı') + '</p>';
+    } else if (!info) {
+      body = '<p class="text-xs text-gray-500 mt-1">' + t('Bu ay için sıra yok') + '</p>';
     } else {
       const received = day.receivedMonths && day.receivedMonths[selectedKey];
-      const receiptStatus = info.incoming > 0 ? '<p class="text-sm text-emerald-700">' + t('Alınacak: {amount}', { amount: formatMoney(info.incoming, day.currency) }) + (received ? ' · ' + t('Alındı') : '') + '</p>' : '';
-      card.innerHTML = '<div class="flex justify-between gap-3"><div class="min-w-0"><p class="font-semibold truncate">' + escapeHtml(day.name) + '</p><p class="text-xs text-gray-500 mt-1">' + t('Sıra: {name}', { name: info.recipient.isMine ? t('Gün bende') : info.recipient.name }) + '</p><p class="text-sm text-amber-700 mt-2">' + t('Bu ay ödenecek: {amount}', { amount: formatMoney(info.outgoing, day.currency) }) + '</p>' + receiptStatus + '</div><button onclick="openDayModal(\'' + day.id + '\')" class="text-xs text-amber-700 shrink-0">' + t('Günü düzenle') + '</button></div>';
+      const receiptStatus = info.incoming > 0 ? '<p class="text-sm text-emerald-700">' + t('Alınacak: {amount}', { amount: formatMoney(info.incoming, info.currency) }) + (received ? ' · ' + t('Alındı') : '') + '</p>' : '';
+      const paid = dayPaidAmount(day, selectedKey, info.outgoing);
+      body = '<p class="text-xs text-gray-500 mt-1">' + t('Sıra: {name}', { name: info.recipient.isMine ? t('Gün bende') : info.recipient.name }) + '</p><p class="text-sm text-amber-700 mt-2">' + t('Bu ay ödenecek: {amount}', { amount: formatMoney(Math.max(0, info.outgoing - paid), info.currency) }) + '</p>' + receiptStatus;
     }
+    card.innerHTML = '<div class="flex justify-between gap-3"><div class="min-w-0"><p class="font-semibold truncate">' + escapeHtml(day.name) + '</p>' + body + '</div><div class="flex items-start gap-2 shrink-0"><button onclick="openDayModal(\'' + day.id + '\')" class="text-xs text-amber-700">' + t('Günü düzenle') + '</button><button onclick="deleteDay(\'' + day.id + '\')" class="text-xs text-gray-400 hover:text-red-500" aria-label="' + t('Sil') + '"><i class="fas fa-trash-alt"></i></button></div></div>';
     list.appendChild(card);
   });
 }
@@ -863,11 +963,26 @@ function setDaySlotCount() {
 function addDaySlotRow(value, index) {
   const row = document.createElement('div');
   row.dataset.daySlot = '1'; row.className = 'rounded-xl border border-amber-100 bg-amber-50 p-3';
-  row.innerHTML = '<p class="text-xs font-semibold text-amber-700 mb-2">' + t('{number}. sıra', { number: index + 1 }) + '</p><div class="grid grid-cols-[1fr_110px] gap-2"><input class="day-slot-name border rounded-lg px-3 py-2" placeholder="' + t('Kişi adı') + '"><input class="day-slot-amount border rounded-lg px-3 py-2" type="number" min="0.01" step="0.01" placeholder="' + t('Miktar') + '"></div><label class="flex items-center gap-2 mt-2 text-sm"><input class="day-slot-mine" type="checkbox"> ' + t('Bu sıra benim (Gün bende)') + '</label>';
+  row.innerHTML = '<p class="text-xs font-semibold text-amber-700 mb-2">' + t('{number}. sıra', { number: index + 1 }) + '</p><div class="grid grid-cols-[1fr_110px] gap-2"><input class="day-slot-name border rounded-lg px-3 py-2" placeholder="' + t('Kişi adı') + '"><input class="day-slot-amount border rounded-lg px-3 py-2" type="number" min="0.001" step="0.001" placeholder="' + t('Miktar') + '"></div><label class="flex items-center gap-2 mt-2 text-sm"><input class="day-slot-mine" type="checkbox"> ' + t('Bu sıra benim (Gün bende)') + '</label>';
   row.querySelector('.day-slot-name').value = value.name || '';
   row.querySelector('.day-slot-amount').value = value.amount || '';
   row.querySelector('.day-slot-mine').checked = !!value.mine;
   document.getElementById('day-slots').appendChild(row);
+}
+function daySlotsForEffectiveMonth(day, effective) {
+  if (!day) return [{}, {}];
+  const info = getDayMonthInfo(day, effective);
+  const version = info ? info.version : (dayVersionForMonth(day, effective) || day.versions[day.versions.length - 1]);
+  if (!version || !Array.isArray(version.slots) || !version.slots.length) return [{}, {}];
+  const shift = info ? info.localOffset : 0;
+  return version.slots.slice(shift).concat(version.slots.slice(0, shift));
+}
+function loadDaySlotsForEffectiveMonth(day, effective) {
+  const slots = daySlotsForEffectiveMonth(day, effective);
+  document.getElementById('day-count').value = slots.length;
+  const wrap = document.getElementById('day-slots');
+  wrap.innerHTML = '';
+  slots.forEach(function(s, i) { addDaySlotRow({ name: s.name, amount: s.amount, mine: s.isMine }, i); });
 }
 function openDayModal(id) {
   editingDayId = id || null;
@@ -877,48 +992,111 @@ function openDayModal(id) {
   currencySelect.innerHTML = CURRENCIES.filter(function(c) { return isGoldCurrency(c.code); }).map(function(c) { return '<option value="' + c.code + '">' + c.label + '</option>'; }).join('');
   document.getElementById('day-modal-title').textContent = t(day ? 'Günü düzenle' : 'Yeni Gün Ekle');
   document.getElementById('day-name').value = day ? day.name : '';
-  document.getElementById('day-start').value = day ? day.startMonth : todayStr().substring(0, 7);
+  const startInput = document.getElementById('day-start');
+  startInput.value = day ? day.startMonth : todayStr().substring(0, 7);
+  startInput.disabled = !!day;
+  startInput.title = day ? t('Başlangıç ayı geçmiş sıraları korumak için değiştirilemez') : '';
   document.getElementById('day-due-day').value = day ? day.dueDay : new Date().getDate();
-  currencySelect.value = day && isGoldCurrency(day.currency) ? day.currency : 'GOLD_GRAM';
   document.getElementById('day-effective-wrap').classList.toggle('hidden', !day);
-  document.getElementById('day-effective').value = todayStr().substring(0, 7);
-  const version = day ? dayVersionForMonth(day, todayStr().substring(0, 7)) || day.versions[day.versions.length - 1] : null;
-  const slots = version ? version.slots : [{}, {}];
-  document.getElementById('day-count').value = slots.length;
-  const wrap = document.getElementById('day-slots'); wrap.innerHTML = '';
-  slots.forEach(function(s, i) { addDaySlotRow({ name: s.name, amount: s.amount, mine: s.isMine }, i); });
+  const effectiveInput = document.getElementById('day-effective');
+  let effective = todayStr().substring(0, 7);
+  if (day) {
+    const latest = latestProcessedDayMonth(day);
+    if (latest && effective <= latest) effective = addMonths(latest + '-01', 1).substring(0, 7);
+    if (effective < day.startMonth) effective = day.startMonth;
+    effectiveInput.value = effective;
+    effectiveInput.min = latest ? addMonths(latest + '-01', 1).substring(0, 7) : day.startMonth;
+    const version = dayVersionForMonth(day, effective) || day.versions[day.versions.length - 1];
+    currencySelect.value = (version && version.currency) || day.currency || 'GOLD_GRAM';
+    document.getElementById('day-due-day').value = (version && version.dueDay) || day.dueDay;
+    loadDaySlotsForEffectiveMonth(day, effective);
+    effectiveInput.onchange = function() {
+      const key = this.value;
+      if (!/^\d{4}-\d{2}$/.test(key)) return;
+      const v = dayVersionForMonth(day, key);
+      if (v) {
+        currencySelect.value = v.currency || day.currency || 'GOLD_GRAM';
+        document.getElementById('day-due-day').value = v.dueDay || day.dueDay;
+      }
+      loadDaySlotsForEffectiveMonth(day, key);
+    };
+  } else {
+    currencySelect.value = 'GOLD_GRAM';
+    effectiveInput.value = '';
+    effectiveInput.min = '';
+    effectiveInput.onchange = null;
+    document.getElementById('day-count').value = 2;
+    const wrap = document.getElementById('day-slots'); wrap.innerHTML = '';
+    addDaySlotRow({}, 0); addDaySlotRow({}, 1);
+  }
   document.getElementById('modal-day').classList.remove('hidden');
 }
-function closeDayModal() { document.getElementById('modal-day').classList.add('hidden'); editingDayId = null; }
+function closeDayModal() {
+  document.getElementById('modal-day').classList.add('hidden');
+  document.getElementById('day-start').disabled = false;
+  editingDayId = null;
+}
 function saveDay(event) {
   event.preventDefault();
   if (!canChangeRecords()) return;
   const rows = Array.from(document.getElementById('day-slots').querySelectorAll('[data-day-slot]'));
-  const slots = rows.map(function(row) { const mine = row.querySelector('.day-slot-mine').checked; return { id: uid(), name: row.querySelector('.day-slot-name').value.trim() || (mine ? t('Gün bende') : ''), amount: Number(row.querySelector('.day-slot-amount').value), isMine: mine }; });
-  const name = document.getElementById('day-name').value.trim(), startMonth = document.getElementById('day-start').value, dueDay = Number(document.getElementById('day-due-day').value), currency = document.getElementById('day-currency').value;
-  if (!name || !/^\d{4}-\d{2}$/.test(startMonth) || dueDay < 1 || dueDay > 31 || slots.length < 2 || slots.some(function(s) { return !s.name || !Number.isFinite(s.amount) || s.amount <= 0; }) || !slots.some(function(s) { return s.isMine; })) { showToast(t('Tüm sıraları doldurun ve en az bir "Gün bende" seçin')); return; }
+  const slots = rows.map(function(row) {
+    const mine = row.querySelector('.day-slot-mine').checked;
+    return { id: uid(), name: row.querySelector('.day-slot-name').value.trim() || (mine ? t('Gün bende') : ''), amount: Number(row.querySelector('.day-slot-amount').value), isMine: mine };
+  });
+  const name = document.getElementById('day-name').value.trim();
+  const startMonth = document.getElementById('day-start').value;
+  const dueDay = Number(document.getElementById('day-due-day').value);
+  const currency = document.getElementById('day-currency').value;
+  const badQuarter = currency === 'GOLD_QUARTER' && slots.some(function(s) { return !isWholeQuarter(s.amount) || s.amount < 1; });
+  if (!name || !/^\d{4}-\d{2}$/.test(startMonth) || dueDay < 1 || dueDay > 31 || !isGoldCurrency(currency) || slots.length < 2
+    || slots.some(function(s) { return !s.name || !Number.isFinite(s.amount) || s.amount <= 0; }) || badQuarter || !slots.some(function(s) { return s.isMine; })) {
+    showToast(t(badQuarter ? 'Çeyrek altın miktarı tam adet olmalı' : 'Tüm sıraları doldurun ve en az bir "Gün bende" seçin')); return;
+  }
   const next = copyRecords(days);
   const wasEditing = !!editingDayId;
   if (editingDayId) {
     const day = next.find(function(d) { return d.id === editingDayId; });
     const effective = document.getElementById('day-effective').value;
     if (!day || !/^\d{4}-\d{2}$/.test(effective)) return;
-    day.name = name; day.dueDay = dueDay; day.currency = currency;
+    const latest = latestProcessedDayMonth(day);
+    if (latest && effective <= latest) {
+      showToast(t('Ödeme veya tahsilat yapılan aylar değiştirilemez. Değişikliği sonraki aydan başlatın.')); return;
+    }
+    if (effective < day.startMonth) { showToast(t('Değişiklik başlangıç ayından önce olamaz')); return; }
+    day.name = name;
     day.versions = day.versions.filter(function(v) { return v.effectiveMonth !== effective; });
-    day.versions.push({ effectiveMonth: effective, slots: slots });
+    day.versions.push({ effectiveMonth: effective, slots: slots, currency: currency, dueDay: dueDay });
     day.versions.sort(function(a, b) { return a.effectiveMonth.localeCompare(b.effectiveMonth); });
-  } else next.push({ id: uid(), name: name, startMonth: startMonth, dueDay: dueDay, currency: currency, versions: [{ effectiveMonth: startMonth, slots: slots }], paidMonths: {}, receivedMonths: {}, createdAt: new Date().toISOString() });
+    const first = day.versions[0];
+    day.currency = first.currency || day.currency;
+    day.dueDay = Number(first.dueDay || day.dueDay);
+  } else {
+    next.push({ id: uid(), name: name, startMonth: startMonth, dueDay: dueDay, currency: currency, versions: [{ effectiveMonth: startMonth, slots: slots, currency: currency, dueDay: dueDay }], paidMonths: {}, receivedMonths: {}, createdAt: new Date().toISOString() });
+  }
   if (!commitData({ days: next })) return;
   closeDayModal(); renderAll(); scheduleDueNotifications(); showToast(t(wasEditing ? 'Gün güncellendi' : 'Gün eklendi'));
+}
+async function deleteDay(dayId) {
+  if (!canChangeRecords()) return;
+  const day = days.find(function(d) { return d.id === dayId; });
+  if (!day) return;
+  const hasTransactions = Object.keys(day.paidMonths || {}).length || Object.keys(day.receivedMonths || {}).length || payments.some(function(p) { return p.dayId === dayId; });
+  if (hasTransactions) { showToast(t('Bu günde ödeme veya tahsilat var. Önce işlemleri geri alın.')); return; }
+  if (!(await requestConfirmation('“{name}” günü silinsin mi?', { name: day.name }, { title: 'Günü sil', accept: 'Sil' })) || !canChangeRecords()) return;
+  if (!commitData({ days: days.filter(function(d) { return d.id !== dayId; }) })) return;
+  renderAll(); showToast(t('Gün silindi'));
 }
 async function receiveDay(dayId, monthKey) {
   const day = days.find(function(d) { return d.id === dayId; }), info = day && getDayMonthInfo(day, monthKey);
   if (!day || !info || info.incoming <= 0 || (day.receivedMonths && day.receivedMonths[monthKey])) return;
-  if (!(await requestConfirmation('“{name}” için {amount} Altınlarım bölümüne eklensin mi? TL toplamına eklenmez.', { name: day.name, amount: formatMoney(info.incoming, day.currency) }, { title: 'Altınları aldım', accept: 'Evet, ekle', tone: 'income' })) || !canChangeRecords()) return;
+  if (!(await requestConfirmation('“{name}” için {amount} Altınlarım bölümüne eklensin mi? TL toplamına eklenmez.', { name: day.name, amount: formatMoney(info.incoming, info.currency) }, { title: 'Altınları aldım', accept: 'Evet, ekle', tone: 'income' })) || !canChangeRecords()) return;
   const nextDays = copyRecords(days), nextDay = nextDays.find(function(d) { return d.id === dayId; });
-  nextDay.receivedMonths = nextDay.receivedMonths || {}; nextDay.receivedMonths[monthKey] = { receivedAt: new Date().toISOString(), amount: info.incoming };
+  const key = goldKeyForCurrency(info.currency);
+  nextDay.receivedMonths = nextDay.receivedMonths || {};
+  nextDay.receivedMonths[monthKey] = { receivedAt: new Date().toISOString(), amount: info.incoming, currency: info.currency, key: key };
   const nextGold = copyRecords(gold);
-  if (isGoldCurrency(day.currency)) { const key = goldKeyForCurrency(day.currency); nextGold[key] = Math.round((Number(nextGold[key]) + info.incoming) * 1000) / 1000; }
+  nextGold[key] = Math.round((Number(nextGold[key]) + info.incoming) * 1000) / 1000;
   if (!commitData({ days: nextDays, gold: nextGold })) return;
   renderAll(); showToast(t('Gün tahsilatı kaydedildi'));
 }
@@ -926,10 +1104,12 @@ async function undoDayReceipt(dayId, monthKey) {
   if (!canChangeRecords()) return;
   const day = days.find(function(d) { return d.id === dayId; });
   const receipt = day && day.receivedMonths && day.receivedMonths[monthKey];
-  if (!day || !receipt || !isGoldCurrency(day.currency)) return;
-  const key = goldKeyForCurrency(day.currency), amount = Number(receipt.amount || 0);
+  if (!day || !receipt) return;
+  const receiptCurrency = receipt.currency || (getDayMonthInfo(day, monthKey) || {}).currency || day.currency;
+  if (!isGoldCurrency(receiptCurrency)) return;
+  const key = receipt.key || goldKeyForCurrency(receiptCurrency), amount = Number(receipt.amount || 0);
   if (Number(gold[key] || 0) < amount) { showToast(t('Geri almak için Altınlarımda yeterli miktar yok')); return; }
-  if (!(await requestConfirmation('“{name}” tahsilatı geri alınsın mı? {amount} Altınlarım bölümünden düşer.', { name: day.name, amount: formatMoney(amount, day.currency) }, { title: 'Tahsilatı geri al', accept: 'Geri al' })) || !canChangeRecords()) return;
+  if (!(await requestConfirmation('“{name}” tahsilatı geri alınsın mı? {amount} Altınlarım bölümünden düşer.', { name: day.name, amount: formatMoney(amount, receiptCurrency) }, { title: 'Tahsilatı geri al', accept: 'Geri al' })) || !canChangeRecords()) return;
   const nextDays = copyRecords(days), nextDay = nextDays.find(function(d) { return d.id === dayId; });
   delete nextDay.receivedMonths[monthKey];
   const nextGold = copyRecords(gold); nextGold[key] = Math.round((Number(nextGold[key]) - amount) * 1000) / 1000;
@@ -979,7 +1159,7 @@ function renderDebts() {
     el.className = th.debt;
     const remainingTxt = item.partialPaid > 0 ? t(' (kısmi ödendi: {amount})', { amount: formatMoney(item.partialPaid, item.currency) }) : '';
     const actions = item.isDay
-      ? '<button onclick="startPay(\'' + item.debtId + '\', ' + item.installmentIndex + ', \'full\')" class="text-xs bg-emerald-100 text-emerald-700 px-2 py-1 rounded-lg font-medium">' + t('Öde') + '</button>'
+      ? '<button onclick="startPay(\'' + item.debtId + '\', ' + item.installmentIndex + ', \'full\')" class="text-xs bg-emerald-100 text-emerald-700 px-2 py-1 rounded-lg font-medium">' + t('Öde') + '</button><button onclick="startPay(\'' + item.debtId + '\', ' + item.installmentIndex + ', \'partial\')" class="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded-lg font-medium">' + t('Kısmi') + '</button>'
       : '<button onclick="startPay(\'' + item.debtId + '\', ' + item.installmentIndex + ', \'full\')" class="text-xs bg-emerald-100 text-emerald-700 px-2 py-1 rounded-lg font-medium">' + t('Öde') + '</button><button onclick="startPay(\'' + item.debtId + '\', ' + item.installmentIndex + ', \'partial\')" class="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded-lg font-medium">' + t('Kısmi') + '</button><button onclick="editDebt(\'' + item.debtId + '\', ' + item.installmentIndex + ')" class="text-xs bg-gray-100 text-gray-600 px-2 py-1 rounded-lg" aria-label="' + t('Borcu düzenle') + '" title="' + t('Düzenle') + '"><i class="fas fa-pen"></i></button><button onclick="deleteDebt(\'' + item.debtId + '\')" class="text-[11px] text-gray-300 hover:text-red-500 px-1.5 py-1 rounded-lg" aria-label="' + t('Borcu sil') + '" title="' + t('Sil') + '"><i class="fas fa-trash-alt"></i></button>';
     el.innerHTML = '<div class="flex items-start justify-between gap-3"><div class="min-w-0 flex-1"><p class="font-semibold text-gray-900 truncate">' + escapeHtml(item.name) + '</p><p class="text-xs text-gray-500 mt-0.5">' + formatDateTR(item.dueDate) + (item.installmentLabel ? ' · ' + item.installmentLabel : '') + remainingTxt + '</p></div><div class="text-right shrink-0"><p class="font-bold ' + th.label + '">' + primaryDebtAmount(item) + '</p>' + approximateDebtLine(item) + '<div class="flex gap-1 mt-1 justify-end">' + actions + '</div></div></div>';
     list.appendChild(el);
@@ -1026,9 +1206,16 @@ function startPay(debtId, installmentIndex, mode) {
   const debt = debts.find(function(d) { return d.id === debtId; });
   if (!debt && !dayItem) return;
   if (dayItem) {
-    pendingPay = { debtId: debtId, dayId: dayItem.dayId, monthKey: dayItem.monthKey, installmentIndex: installmentIndex, amount: dayItem.amount, mode: 'full', currency: dayItem.currency, name: dayItem.name, dueDate: dayItem.dueDate };
-    document.getElementById('pay-source-info').textContent = dayItem.name + ' — ' + formatMoney(dayItem.amount, dayItem.currency);
-    document.getElementById('modal-pay-source').classList.remove('hidden');
+    pendingPay = { debtId: debtId, dayId: dayItem.dayId, monthKey: dayItem.monthKey, installmentIndex: installmentIndex, amount: dayItem.amount, maxAmount: dayItem.amount, mode: mode, currency: dayItem.currency, name: dayItem.name, dueDate: dayItem.dueDate };
+    if (mode === 'partial') {
+      document.getElementById('partial-info').textContent = t('{name} — kalan: {amount}', { name: dayItem.name, amount: formatMoney(dayItem.amount, dayItem.currency) });
+      document.getElementById('partial-amount').value = '';
+      document.getElementById('partial-amount').max = dayItem.amount;
+      document.getElementById('modal-partial').classList.remove('hidden');
+    } else {
+      document.getElementById('pay-source-info').textContent = dayItem.name + ' — ' + formatMoney(dayItem.amount, dayItem.currency);
+      document.getElementById('modal-pay-source').classList.remove('hidden');
+    }
     return;
   }
   if (!Number.isInteger(installmentIndex) || installmentIndex < 0 || installmentIndex >= (debt.installmentCount || 1)) return;
@@ -1053,11 +1240,21 @@ function submitPartialAmount() {
   if (!canChangeRecords()) return;
   const val = parseFloat(document.getElementById('partial-amount').value);
   if (!pendingPay || isNaN(val) || val <= 0) { showToast(t('Geçerli tutar girin')); return; }
+  if (pendingPay.dayId) {
+    if (val > Number(pendingPay.maxAmount || pendingPay.amount)) { showToast(t('Kalan tutardan fazla olamaz')); return; }
+    if (pendingPay.currency === 'GOLD_QUARTER' && !isWholeQuarter(val)) { showToast(t('Çeyrek altın miktarı tam adet olmalı')); return; }
+    pendingPay.amount = Math.round(val * 1000) / 1000;
+    document.getElementById('modal-partial').classList.add('hidden');
+    document.getElementById('pay-source-info').textContent = pendingPay.name + ' — ' + formatMoney(pendingPay.amount, pendingPay.currency);
+    document.getElementById('modal-pay-source').classList.remove('hidden');
+    return;
+  }
   const debt = debts.find(function(d) { return d.id === pendingPay.debtId; });
   if (!debt) return;
   const remaining = installmentRemaining(debt, pendingPay.installmentIndex);
   if (val > remaining) { showToast(t('Kalan tutardan fazla olamaz')); return; }
-  pendingPay.amount = Math.round(val * 100) / 100;
+  if (debt.currency === 'GOLD_QUARTER' && !isWholeQuarter(val)) { showToast(t('Çeyrek altın miktarı tam adet olmalı')); return; }
+  pendingPay.amount = Math.round(val * (isGoldCurrency(debt.currency) ? 1000 : 100)) / (isGoldCurrency(debt.currency) ? 1000 : 100);
   document.getElementById('modal-partial').classList.add('hidden');
   document.getElementById('pay-source-info').textContent = debt.name + ' — ' + formatMoney(pendingPay.amount, debt.currency || 'TRY');
   document.getElementById('modal-pay-source').classList.remove('hidden');
@@ -1114,22 +1311,31 @@ function confirmPaySource(source, actualCashAmount) {
 }
 function completeDayPayment(source, goldUsed, actualCashAmount) {
   const day = days.find(function(d) { return d.id === pendingPay.dayId; });
-  if (!day || (day.paidMonths && day.paidMonths[pendingPay.monthKey])) return;
+  const info = day && getDayMonthInfo(day, pendingPay.monthKey);
+  if (!day || !info) return;
+  const alreadyPaid = dayPaidAmount(day, pendingPay.monthKey, info.outgoing);
+  const remaining = Math.max(0, Math.round((info.outgoing - alreadyPaid) * 1000) / 1000);
+  const payAmount = Math.min(Number(pendingPay.amount || 0), remaining);
+  if (!(payAmount > 0)) return;
   const nextDays = copyRecords(days);
   const nextDay = nextDays.find(function(d) { return d.id === day.id; });
   nextDay.paidMonths = nextDay.paidMonths || {};
-  nextDay.paidMonths[pendingPay.monthKey] = { paidAt: new Date().toISOString(), source: source, amount: pendingPay.amount };
+  nextDay.paidMonths[pendingPay.monthKey] = {
+    paidAt: new Date().toISOString(), source: source,
+    amount: Math.round((alreadyPaid + payAmount) * 1000) / 1000,
+    fullAmount: info.outgoing, currency: info.currency
+  };
   const nextGold = copyRecords(gold);
   if (goldUsed) nextGold[goldUsed.key] = Math.round((nextGold[goldUsed.key] - goldUsed.amount) * 1000) / 1000;
   let adjustmentId = null;
   const nextAdjustments = adjustments.slice();
   if (source === 'salary') {
-    const cash = isGoldCurrency(day.currency) ? Number(actualCashAmount) : pendingPay.amount;
-    if (cash === null) { showToast(t('Maaştan ödeme için önce altın fiyatını girin')); return; }
+    const cash = Number(actualCashAmount);
+    if (!(cash > 0)) { showToast(t('Maaştan ödeme için gerçek TL tutarını girin')); return; }
     adjustmentId = uid();
-    nextAdjustments.push({ id: adjustmentId, monthKey: pendingPay.monthKey, amount: cash, currency: isGoldCurrency(day.currency) ? 'TRY' : day.currency, note: t('Maaştan ödeme: {name}', { name: day.name }), createdAt: new Date().toISOString() });
+    nextAdjustments.push({ id: adjustmentId, monthKey: pendingPay.monthKey, amount: cash, currency: 'TRY', note: t('Maaştan ödeme: {name}', { name: day.name }), createdAt: new Date().toISOString() });
   }
-  const payment = { id: uid(), debtId: pendingPay.debtId, dayId: day.id, debtName: pendingPay.name, installmentIndex: pendingPay.installmentIndex, installmentLabel: '', amount: pendingPay.amount, currency: day.currency, source: source, dueDate: pendingPay.dueDate, paidAt: new Date().toISOString(), adjustmentId: adjustmentId, goldUsed: goldUsed || null };
+  const payment = { id: uid(), debtId: pendingPay.debtId, dayId: day.id, debtName: pendingPay.name, installmentIndex: pendingPay.installmentIndex, installmentLabel: '', amount: payAmount, currency: info.currency, source: source, dueDate: pendingPay.dueDate, paidAt: new Date().toISOString(), adjustmentId: adjustmentId, goldUsed: goldUsed || null, cashAmount: source === 'salary' ? Number(actualCashAmount) : null, cashCurrency: source === 'salary' ? 'TRY' : null };
   if (!commitData({ days: nextDays, gold: nextGold, adjustments: nextAdjustments, payments: [payment].concat(payments) })) return;
   closePaySourceModal(); renderAll(); scheduleDueNotifications(); showToast(t('Ödeme kaydedildi'));
 }
@@ -1155,16 +1361,24 @@ function submitGoldPayment() {
   const key = document.getElementById('gold-payment-type').value;
   const amount = Number(document.getElementById('gold-payment-amount').value);
   if (!['gram', 'quarter'].includes(key) || !Number.isFinite(amount) || amount <= 0 || amount > Number(gold[key] || 0)) { showToast(t('Eldeki altın miktarı yetersiz')); return; }
-  const used = { key: key, amount: amount };
+  if (key === 'quarter' && !isWholeQuarter(amount)) { showToast(t('Çeyrek altın miktarı tam adet olmalı')); return; }
+  const pendingCurrency = pendingPay.currency || ((debts.find(function(d) { return d.id === pendingPay.debtId; }) || {}).currency);
+  if (isGoldCurrency(pendingCurrency)) {
+    const requiredKey = goldKeyForCurrency(pendingCurrency);
+    if (key !== requiredKey || Math.abs(amount - Number(pendingPay.amount || 0)) > 0.0005) {
+      showToast(t('Altın borcu, seçilen ödeme miktarı kadar aynı tür altınla ödenmeli')); return;
+    }
+  }
+  const used = { key: key, amount: Math.round(amount * 1000) / 1000 };
   if (pendingPay.dayId) { document.getElementById('modal-gold-payment').classList.add('hidden'); completeDayPayment('gold_holdings', used); return; }
   const original = debts.find(function(d) { return d.id === pendingPay.debtId; });
   if (!original) return;
   const debt = normalizeDebtPayments(copyRecords(original));
   const idx = pendingPay.installmentIndex;
-  debt.partials[idx] = Math.round(((Number(debt.partials[idx]) || 0) + pendingPay.amount) * 100) / 100;
+  debt.partials[idx] = Math.round(((Number(debt.partials[idx]) || 0) + pendingPay.amount) * 1000) / 1000;
   recomputePaidInstallments(debt);
   const due = (debt.installmentOverrides && debt.installmentOverrides[idx] && debt.installmentOverrides[idx].dueDate) || addMonths(debt.startDate, idx);
-  const nextGold = copyRecords(gold); nextGold[key] = Math.round((nextGold[key] - amount) * 1000) / 1000;
+  const nextGold = copyRecords(gold); nextGold[key] = Math.round((nextGold[key] - used.amount) * 1000) / 1000;
   const payment = { id: uid(), debtId: debt.id, debtName: debt.name, installmentIndex: idx, installmentLabel: (idx + 1) + '/' + debt.installmentCount, amount: pendingPay.amount, currency: debt.currency, source: 'gold_holdings', dueDate: due, paidAt: new Date().toISOString(), adjustmentId: null, goldUsed: used };
   if (!commitData({ debts: debts.map(function(d) { return d.id === debt.id ? debt : d; }), gold: nextGold, payments: [payment].concat(payments) })) return;
   document.getElementById('modal-gold-payment').classList.add('hidden'); pendingPay = null; renderAll(); scheduleDueNotifications(); showToast(t('Eldeki altınla ödendi'));
@@ -1183,7 +1397,8 @@ function renderPaymentHistory() {
     const paidDate = new Date(payment.paidAt);
     const dateText = Number.isNaN(paidDate.getTime()) ? '' : paidDate.toLocaleString(getLocale(), { dateStyle: 'short', timeStyle: 'short' });
     const sourceLabel = payment.source === 'salary' ? 'Maaştan' : (payment.source === 'gold_holdings' ? 'Eldeki altından' : 'Ekstra');
-    row.innerHTML = '<div class="flex items-start justify-between gap-3"><div class="min-w-0"><p class="font-semibold text-gray-900 truncate">' + escapeHtml(payment.debtName || t('Silinmiş borç')) + '</p><p class="text-xs text-gray-500 mt-1">' + escapeHtml(payment.installmentLabel || '') + ' · ' + t(sourceLabel) + (dateText ? ' · ' + dateText : '') + '</p></div><div class="text-right shrink-0"><p class="font-semibold text-emerald-700">' + formatMoney(payment.amount, payment.currency) + '</p>' + (debtExists ? '<button type="button" onclick="undoPayment(\'' + payment.id + '\')" class="mt-1 text-xs text-gray-500 underline">' + t('Geri al') + '</button>' : '<span class="text-[11px] text-gray-400">' + t('Borç silinmiş') + '</span>') + '</div></div>';
+    const goldDetail = payment.goldUsed ? ' · ' + formatMoney(payment.goldUsed.amount, payment.goldUsed.key === 'quarter' ? 'GOLD_QUARTER' : 'GOLD_GRAM') : '';
+    row.innerHTML = '<div class="flex items-start justify-between gap-3"><div class="min-w-0"><p class="font-semibold text-gray-900 truncate">' + escapeHtml(payment.debtName || t('Silinmiş borç')) + '</p><p class="text-xs text-gray-500 mt-1">' + escapeHtml(payment.installmentLabel || '') + ' · ' + t(sourceLabel) + goldDetail + (dateText ? ' · ' + dateText : '') + '</p></div><div class="text-right shrink-0"><p class="font-semibold text-emerald-700">' + formatMoney(payment.amount, payment.currency) + '</p>' + (debtExists ? '<button type="button" onclick="undoPayment(\'' + payment.id + '\')" class="mt-1 text-xs text-gray-500 underline">' + t('Geri al') + '</button>' : '<span class="text-[11px] text-gray-400">' + t('Borç silinmiş') + '</span>') + '</div></div>';
     list.appendChild(row);
   });
 }
@@ -1215,7 +1430,16 @@ async function undoPayment(paymentId) {
   if (payment.dayId) {
     const nextDays = copyRecords(days);
     const day = nextDays.find(function(d) { return d.id === payment.dayId; });
-    if (day && day.paidMonths) delete day.paidMonths[payment.dueDate.substring(0, 7)];
+    const monthKey = payment.dueDate.substring(0, 7);
+    if (day && day.paidMonths) {
+      const info = getDayMonthInfo(day, monthKey);
+      const current = dayPaidAmount(day, monthKey, info ? info.outgoing : 0);
+      const nextAmount = Math.max(0, Math.round((current - Number(payment.amount || 0)) * 1000) / 1000);
+      if (nextAmount > 0) {
+        const old = day.paidMonths[monthKey];
+        day.paidMonths[monthKey] = Object.assign({}, old && typeof old === 'object' ? old : {}, { amount: nextAmount, fullAmount: info ? info.outgoing : (old && old.fullAmount), currency: payment.currency });
+      } else delete day.paidMonths[monthKey];
+    }
     if (!commitData({ days: nextDays, gold: restoredGold, adjustments: adjustments.filter(function(a) { return !payment.adjustmentId || a.id !== payment.adjustmentId; }), payments: payments.filter(function(p) { return p.id !== paymentId; }) })) return;
     renderPaymentHistory(); renderAll(); scheduleDueNotifications(); showToast(t('Ödeme geri alındı')); return;
   }
@@ -1337,6 +1561,7 @@ function saveDebt(e) {
   const count = recurring ? (parseInt(document.getElementById('debt-installments').value, 10) || 1) : 1;
   const currency = document.getElementById('debt-currency').value || 'TRY';
   if (!name || !Number.isFinite(amount) || amount <= 0 || !due || !Number.isInteger(count) || count < 1 || count > 120) { showToast(t('Eksik bilgi')); return; }
+  if (currency === 'GOLD_QUARTER' && !isWholeQuarter(amount)) { showToast(t('Çeyrek altın miktarı tam adet olmalı')); return; }
   let paidInstallments = 0;
   let partials = {};
   let installmentOverrides = {};
@@ -1780,10 +2005,38 @@ function validateBackup(data, skipRelations) {
         return /^(0|[1-9]\d*)$/.test(entry[0]) && Number(entry[0]) < count && validate(entry[1], Number(entry[0]));
       });
   };
-  const validGold = function(g) { return g === undefined || g && typeof g === 'object' && !Array.isArray(g) && validAmount(Number(g.gram || 0)) && validAmount(Number(g.quarter || 0)) && g.prices && validAmount(Number(g.prices.gram || 0)) && validAmount(Number(g.prices.quarter || 0)); };
+  const validGold = function(g) {
+    return g === undefined || g && typeof g === 'object' && !Array.isArray(g)
+      && validAmount(Number(g.gram || 0)) && isWholeQuarter(Number(g.quarter || 0))
+      && g.prices && validAmount(Number(g.prices.gram || 0)) && validAmount(Number(g.prices.quarter || 0));
+  };
+  const validDayActionMap = function(map, type) {
+    if (map == null) return true;
+    if (!map || typeof map !== 'object' || Array.isArray(map)) return false;
+    return Object.entries(map).every(function(entry) {
+      if (!validMonth(entry[0])) return false;
+      const r = entry[1];
+      if (r === true && type === 'paid') return true;
+      if (!r || typeof r !== 'object' || Array.isArray(r) || !validAmount(Number(r.amount || 0))) return false;
+      if (r.currency != null && !isGoldCurrency(r.currency)) return false;
+      if (r.key != null && !['gram', 'quarter'].includes(r.key)) return false;
+      return true;
+    });
+  };
   const validDays = function(rows) { return rows === undefined || uniqueRecords(rows) && rows.every(function(day) {
-    return typeof day.name === 'string' && validMonth(day.startMonth) && Number.isInteger(day.dueDay) && day.dueDay >= 1 && day.dueDay <= 31 && CURRENCIES.some(function(c) { return c.code === day.currency; })
-      && Array.isArray(day.versions) && day.versions.length > 0 && day.versions.every(function(v) { return validMonth(v.effectiveMonth) && Array.isArray(v.slots) && v.slots.length >= 2 && v.slots.every(function(s) { return validRecord(s) && typeof s.name === 'string' && validAmount(s.amount) && s.amount > 0 && typeof s.isMine === 'boolean'; }); });
+    return typeof day.name === 'string' && validMonth(day.startMonth) && Number.isInteger(day.dueDay) && day.dueDay >= 1 && day.dueDay <= 31 && isGoldCurrency(day.currency)
+      && validDayActionMap(day.paidMonths, 'paid') && validDayActionMap(day.receivedMonths, 'received')
+      && Array.isArray(day.versions) && day.versions.length > 0 && day.versions.every(function(v) {
+        const vc = v.currency || day.currency;
+        const vd = Number(v.dueDay || day.dueDay);
+        return validMonth(v.effectiveMonth) && isGoldCurrency(vc) && Number.isInteger(vd) && vd >= 1 && vd <= 31
+          && Array.isArray(v.slots) && v.slots.length >= 2
+          && v.slots.some(function(s) { return !!s.isMine; })
+          && v.slots.every(function(s) {
+            return validRecord(s) && typeof s.name === 'string' && validAmount(s.amount) && s.amount > 0
+              && typeof s.isMine === 'boolean' && (vc !== 'GOLD_QUARTER' || isWholeQuarter(s.amount));
+          });
+      });
   }); };
   if (!data || !uniqueRecords(data.debts) || !data.debts.every(function(d) {
     const count = d.installmentCount ?? 1;
