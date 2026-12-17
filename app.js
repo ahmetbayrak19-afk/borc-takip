@@ -398,13 +398,11 @@ function dayVersionForMonth(day, monthKey) {
     .sort(function(a, b) { return b.effectiveMonth.localeCompare(a.effectiveMonth); })[0] || null;
 }
 function dayScheduleLastMonth(day) {
-  let last = null;
-  (day.versions || []).forEach(function(v) {
-    if (!v || !Array.isArray(v.slots) || !v.slots.length || !/^\d{4}-\d{2}$/.test(v.effectiveMonth || '')) return;
-    const end = addMonths(v.effectiveMonth + '-01', v.slots.length - 1).substring(0, 7);
-    if (!last || end > last) last = end;
-  });
-  return last;
+  const versions = (day.versions || []).filter(function(v) {
+    return v && Array.isArray(v.slots) && v.slots.length && /^\d{4}-\d{2}$/.test(v.effectiveMonth || '');
+  }).slice().sort(function(a, b) { return a.effectiveMonth.localeCompare(b.effectiveMonth); });
+  const latest = versions[versions.length - 1];
+  return latest ? addMonths(latest.effectiveMonth + '-01', latest.slots.length - 1).substring(0, 7) : null;
 }
 function latestProcessedDayMonth(day) {
   const keys = Object.keys(day.paidMonths || {}).concat(Object.keys(day.receivedMonths || {})).filter(function(k) { return /^\d{4}-\d{2}$/.test(k); });
@@ -2024,19 +2022,23 @@ function validateBackup(data, skipRelations) {
     });
   };
   const validDays = function(rows) { return rows === undefined || uniqueRecords(rows) && rows.every(function(day) {
-    return typeof day.name === 'string' && validMonth(day.startMonth) && Number.isInteger(day.dueDay) && day.dueDay >= 1 && day.dueDay <= 31 && isGoldCurrency(day.currency)
+    if (!(typeof day.name === 'string' && validMonth(day.startMonth) && Number.isInteger(day.dueDay) && day.dueDay >= 1 && day.dueDay <= 31 && isGoldCurrency(day.currency)
       && validDayActionMap(day.paidMonths, 'paid') && validDayActionMap(day.receivedMonths, 'received')
-      && Array.isArray(day.versions) && day.versions.length > 0 && day.versions.every(function(v) {
-        const vc = v.currency || day.currency;
-        const vd = Number(v.dueDay || day.dueDay);
-        return validMonth(v.effectiveMonth) && isGoldCurrency(vc) && Number.isInteger(vd) && vd >= 1 && vd <= 31
-          && Array.isArray(v.slots) && v.slots.length >= 2
-          && v.slots.some(function(s) { return !!s.isMine; })
-          && v.slots.every(function(s) {
-            return validRecord(s) && typeof s.name === 'string' && validAmount(s.amount) && s.amount > 0
-              && typeof s.isMine === 'boolean' && (vc !== 'GOLD_QUARTER' || isWholeQuarter(s.amount));
-          });
-      });
+      && Array.isArray(day.versions) && day.versions.length > 0)) return false;
+    const versionMonths = day.versions.map(function(v) { return v && v.effectiveMonth; });
+    if (new Set(versionMonths).size !== versionMonths.length || versionMonths.some(function(m) { return !validMonth(m) || m < day.startMonth; })) return false;
+    if (!versionMonths.includes(day.startMonth)) return false;
+    return day.versions.every(function(v) {
+      const vc = v.currency || day.currency;
+      const vd = Number(v.dueDay || day.dueDay);
+      return isGoldCurrency(vc) && Number.isInteger(vd) && vd >= 1 && vd <= 31
+        && uniqueRecords(v.slots) && v.slots.length >= 2
+        && v.slots.some(function(s) { return !!s.isMine; })
+        && v.slots.every(function(s) {
+          return typeof s.name === 'string' && validAmount(s.amount) && s.amount > 0
+            && typeof s.isMine === 'boolean' && (vc !== 'GOLD_QUARTER' || isWholeQuarter(s.amount));
+        });
+    });
   }); };
   if (!data || !uniqueRecords(data.debts) || !data.debts.every(function(d) {
     const count = d.installmentCount ?? 1;
