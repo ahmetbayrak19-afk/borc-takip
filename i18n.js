@@ -9,6 +9,15 @@
   };
   // Each row is [Turkish source, English, German, Russian]. Keep placeholders identical.
   const phrases = [
+    ['ALTIN İŞLEMİ', 'GOLD TRANSACTION', 'GOLDVORGANG', 'ОПЕРАЦИЯ С ЗОЛОТОМ'],
+    ['Tutar alanına TL değil altın miktarı girilir.', 'Enter the gold amount, not TRY, in the amount field.', 'Im Betragsfeld die Goldmenge statt TRY eingeben.', 'В поле суммы укажите количество золота, а не TRY.'],
+    ['Miktar (gram)', 'Amount (gram)', 'Menge (Gramm)', 'Количество (грамм)'],
+    ['Miktar (çeyrek)', 'Amount (quarter)', 'Menge (Viertel)', 'Количество (четверть)'],
+    ['Kayıtlı Altın İsimleri', 'Saved gold names', 'Gespeicherte Goldnamen', 'Сохранённые названия золота'],
+    ['Kaydedilmemiş değişiklik', 'Unsaved changes', 'Nicht gespeicherte Änderungen', 'Несохранённые изменения'],
+    ['Birikim miktarını değiştirdiniz. Değişiklikler kaydedilsin mi?', 'You changed the savings amount. Save the changes?', 'Sie haben den Goldbestand geändert. Änderungen speichern?', 'Вы изменили количество накоплений. Сохранить изменения?'],
+    ['Kaydetme', 'Do not save', 'Nicht speichern', 'Не сохранять'],
+    ['Çeyrek altın tam adet olmalı', 'Quarter gold must be a whole number.', 'Viertelgold muss eine ganze Anzahl sein.', 'Количество четвертей должно быть целым.'],
     ['Altın Birikimi', 'Gold savings', 'Goldbestand', 'Золотые накопления'],
     ['0 gr · 0 çeyrek', '0 g · 0 quarter', '0 g · 0 Viertel', '0 г · 0 четвертей'],
     ['Detay ve işlemler için dokun', 'Tap for details and actions', 'Für Details und Aktionen tippen', 'Нажмите для деталей и действий'],
