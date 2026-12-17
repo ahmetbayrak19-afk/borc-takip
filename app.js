@@ -422,8 +422,10 @@ function getDayMonthInfo(day, monthKey) {
   if (localOffset < 0 || localOffset >= version.slots.length) return null;
   const recipient = version.slots[localOffset];
   const mine = version.slots.filter(function(s) { return s.isMine; });
-  const outgoing = mine.reduce(function(sum, s) { return sum + (s.id === recipient.id ? 0 : Number(s.amount || 0)); }, 0);
-  const incoming = recipient.isMine ? version.slots.reduce(function(sum, s) { return sum + (s.id === recipient.id ? 0 : Number(s.amount || 0)); }, 0) : 0;
+  // All "Gün bende" slots belong to the same household/cash pool.
+  // Household shares pay together when somebody else has the turn, but never pay each other.
+  const outgoing = recipient.isMine ? 0 : mine.reduce(function(sum, s) { return sum + Number(s.amount || 0); }, 0);
+  const incoming = recipient.isMine ? version.slots.reduce(function(sum, s) { return sum + (s.isMine ? 0 : Number(s.amount || 0)); }, 0) : 0;
   return {
     offset: monthDiff(day.startMonth, monthKey),
     localOffset: localOffset,

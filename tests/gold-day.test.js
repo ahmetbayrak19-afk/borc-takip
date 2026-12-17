@@ -68,7 +68,7 @@ test('day schedule supports different shares, multiple owned turns and versioned
   assert.equal(dec.incoming, 5);
   app.run("days[0].versions.push({effectiveMonth:'2026-12',slots:[{id:'n1',name:'Gün bende',amount:4,isMine:true},{id:'n2',name:'Veli',amount:1,isMine:false},{id:'n3',name:'Gün bende',amount:2,isMine:true}]});");
   assert.equal(app.context.getDayMonthInfo(app.run('days[0]'), '2026-11').outgoing, 2, 'past month keeps original version');
-  assert.equal(app.context.getDayMonthInfo(app.run('days[0]'), '2026-12').outgoing, 2, 'edited month starts with the first slot of the new version');
+  assert.equal(app.context.getDayMonthInfo(app.run('days[0]'), '2026-12').outgoing, 0, 'owned turns never create an internal household payment');
 });
 
 test('gold and day records survive backup validation and sync payload', () => {
@@ -194,30 +194,40 @@ test('backup rejects a day without any owned turn and fractional quarter holding
 });
 
 
-test('multiple owned day shares remain separate obligations and receipts', () => {
+test('two household shares in a seven-person day receive from only five outsiders', () => {
   const app=createApp();
+  const slots=[
+    {id:'p1',name:'Gün bende',amount:1,isMine:true},
+    {id:'p2',name:'Ali',amount:1,isMine:false},
+    {id:'p3',name:'Mehmet',amount:1,isMine:false},
+    {id:'p4',name:'Gün bende',amount:1,isMine:true},
+    {id:'p5',name:'Veli',amount:1,isMine:false},
+    {id:'p6',name:'Süleyman',amount:1,isMine:false},
+    {id:'p7',name:'Mustafa',amount:1,isMine:false}
+  ];
   const data=backup([]);
-  data.days=[{
-    id:'d2',name:'Eşli gün',startMonth:'2027-01',dueDay:10,currency:'GOLD_GRAM',
-    versions:[{effectiveMonth:'2027-01',currency:'GOLD_GRAM',dueDay:10,slots:[
-      {id:'x1',name:'Gün bende',amount:2,isMine:true},
-      {id:'x2',name:'Ali',amount:2,isMine:false},
-      {id:'x3',name:'Gün bende',amount:1,isMine:true},
-      {id:'x4',name:'Veli',amount:2,isMine:false}
-    ]}],paidMonths:{},receivedMonths:{}
-  }];
+  data.days=[{id:'d2',name:'Eşli gün',startMonth:'2027-01',dueDay:10,currency:'GOLD_GRAM',
+    versions:[{effectiveMonth:'2027-01',currency:'GOLD_GRAM',dueDay:10,slots}],paidMonths:{},receivedMonths:{}}];
   seed(app,data);
   const jan=app.context.getDayMonthInfo(app.run('days[0]'),'2027-01');
   assert.equal(jan.incoming,5);
-  assert.equal(jan.outgoing,1);
+  assert.equal(jan.outgoing,0);
   const feb=app.context.getDayMonthInfo(app.run('days[0]'),'2027-02');
   assert.equal(feb.incoming,0);
-  assert.equal(feb.outgoing,3);
-  const mar=app.context.getDayMonthInfo(app.run('days[0]'),'2027-03');
-  assert.equal(mar.incoming,6);
-  assert.equal(mar.outgoing,2);
+  assert.equal(feb.outgoing,2);
+  const apr=app.context.getDayMonthInfo(app.run('days[0]'),'2027-04');
+  assert.equal(apr.incoming,5);
+  assert.equal(apr.outgoing,0);
+  let totalIncoming=0, totalOutgoing=0;
+  for(let i=0;i<7;i++){
+    const month=app.context.addMonths('2027-01-01',i).substring(0,7);
+    const info=app.context.getDayMonthInfo(app.run('days[0]'),month);
+    totalIncoming += info.incoming;
+    totalOutgoing += info.outgoing;
+  }
+  assert.equal(totalIncoming,10);
+  assert.equal(totalOutgoing,10);
 });
-
 test('shorter edited day schedule ends at the end of the latest version', () => {
   const app=createApp();
   const data=backup([]); data.days=[sampleDay()]; seed(app,data);
