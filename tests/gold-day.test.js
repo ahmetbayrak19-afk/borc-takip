@@ -91,15 +91,42 @@ test('official Ahlatcı XAU selling rate drives gram and derived quarter values'
   assert.equal(app.context.approximateTL(2, 'GOLD_GRAM'), 12200);
 });
 
-test('gold receivable stays out of monthly debt and moves into savings when collected', () => {
+test('gold receivable stays out of monthly debt, asks confirmation and can be undone', async () => {
   const app = createApp();
   const receivable = debt({ currency: 'GOLD_GRAM', installmentCount: 1, installmentAmount: 3, totalAmount: 3, direction: 'receivable' });
   const data = backup([receivable]); data.gold = { gram: 2, quarter: 0, prices: { gram: 6000, quarter: 10000 }, updatedAt: null };
   seed(app, data);
   assert.equal(app.context.getActiveInstallments().length, 0);
-  app.context.collectGoldReceivable('debt1');
+  await app.context.collectGoldReceivable('debt1');
   assert.equal(app.run('gold.gram'), 5);
   assert.equal(app.run('debts[0].paidInstallments'), 1);
+  assert.match(app.confirmations[0], /3 gr/);
+  await app.context.undoGoldReceivable('debt1');
+  assert.equal(app.run('gold.gram'), 2);
+  assert.equal(app.run('debts[0].paidInstallments'), 0);
+});
+
+test('my day turn appears as gold receipt, never cash income, and can be undone', async () => {
+  const app = createApp({ now: '2026-12-10T09:00:00Z' });
+  const data = backup([]); data.days = [sampleDay()];
+  data.gold = { gram: 1, quarter: 0, prices: { gram: 6000, quarter: 10000 }, updatedAt: null };
+  seed(app, data);
+  await app.context.receiveDay('day1', '2026-12');
+  assert.equal(app.run('gold.gram'), 6);
+  assert.equal(app.run('incomes.length'), 0, 'gold receipt must not be added to cash income');
+  assert.equal(app.run("days[0].receivedMonths['2026-12'].amount"), 5);
+  await app.context.undoDayReceipt('day1', '2026-12');
+  assert.equal(app.run('gold.gram'), 1);
+  assert.equal(app.run("days[0].receivedMonths['2026-12']"), undefined);
+});
+
+test('day form offers only gram and quarter gold', () => {
+  const app = createApp();
+  app.context.openDayModal();
+  const options = app.document.getElementById('day-currency').innerHTML;
+  assert.match(options, /GOLD_GRAM/);
+  assert.match(options, /GOLD_QUARTER/);
+  assert.doesNotMatch(options, /value="TRY"/);
 });
 
 test('gold day obligation is counted in monthly TRY summaries at the current gold rate', () => {

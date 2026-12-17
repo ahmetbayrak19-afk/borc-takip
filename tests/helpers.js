@@ -8,7 +8,7 @@ function element() {
   const attributes = new Map();
   const children = [];
   const el = {
-    value: '', checked: false, textContent: '', innerHTML: '', disabled: false,
+    value: '', checked: false, textContent: '', innerHTML: '', disabled: false, dataset: {},
     className: '', children, style: { setProperty() {} }, isConnected: true,
     classList: {
       add(...names) { names.forEach(name => classes.add(name)); },
