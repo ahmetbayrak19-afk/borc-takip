@@ -81,3 +81,32 @@ test('gold and day records survive backup validation and sync payload', () => {
   assert.equal(payload.gold.gram, 20);
   assert.equal(payload.days[0].versions[0].slots.length, 3);
 });
+
+test('official Ahlatcı XAU selling rate drives gram and derived quarter values', async () => {
+  const app = createApp();
+  app.context.window.Capacitor = { Plugins: { CapacitorHttp: { async get() { return { data: '<table><tr><th scope="row"> XAU</th><td> 6000.0000</td><td> 6100.0000</td></tr></table>' }; } } } };
+  await app.context.refreshGoldRates(true);
+  assert.equal(app.context.goldPrice('GOLD_GRAM'), 6100);
+  assert.ok(Math.abs(app.context.goldPrice('GOLD_QUARTER') - (6100 * 1.75 * 22 / 24)) < 0.001);
+  assert.equal(app.context.approximateTL(2, 'GOLD_GRAM'), 12200);
+});
+
+test('gold receivable stays out of monthly debt and moves into savings when collected', () => {
+  const app = createApp();
+  const receivable = debt({ currency: 'GOLD_GRAM', installmentCount: 1, installmentAmount: 3, totalAmount: 3, direction: 'receivable' });
+  const data = backup([receivable]); data.gold = { gram: 2, quarter: 0, prices: { gram: 6000, quarter: 10000 }, updatedAt: null };
+  seed(app, data);
+  assert.equal(app.context.getActiveInstallments().length, 0);
+  app.context.collectGoldReceivable('debt1');
+  assert.equal(app.run('gold.gram'), 5);
+  assert.equal(app.run('debts[0].paidInstallments'), 1);
+});
+
+test('gold day obligation is counted in monthly TRY summaries at the current gold rate', () => {
+  const app = createApp(); const data = backup([]); data.days = [sampleDay()];
+  data.gold = { gram: 0, quarter: 0, prices: { gram: 6000, quarter: 10000 }, updatedAt: null };
+  seed(app, data);
+  const summary = app.context.calcSummaries();
+  assert.equal(summary.thisMonth.TRY, 12000);
+  assert.equal(summary.thisMonth.GOLD_GRAM, undefined);
+});
