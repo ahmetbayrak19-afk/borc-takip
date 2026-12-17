@@ -276,14 +276,20 @@
 
   <div id="modal-debt" class="fixed inset-0 z-50 hidden">
     <div class="absolute inset-0 bg-black/40" onclick="closeDebtModal()"></div>
-    <div class="absolute bottom-0 left-0 right-0 bg-[#f6f9ff] rounded-t-3xl max-h-[92vh] overflow-y-auto slide-up">
-      <div class="sticky top-0 bg-[#f6f9ff] border-b border-blue-100 px-5 py-4 flex items-center justify-between rounded-t-3xl">
+    <div id="debt-panel" class="absolute bottom-0 left-0 right-0 bg-[#f6f9ff] rounded-t-3xl max-h-[92vh] overflow-y-auto slide-up">
+      <div id="debt-header" class="sticky top-0 bg-[#f6f9ff] border-b border-blue-100 px-5 py-4 flex items-center justify-between rounded-t-3xl">
         <button onclick="closeDebtModal()" class="text-gray-500 text-lg"><i class="fas fa-arrow-left"></i></button>
         <h2 id="debt-modal-title" class="font-bold text-lg">Yeni Borç Ekle</h2>
         <div class="w-6"></div>
       </div>
       <form id="form-debt" class="p-5 space-y-4">
         <input type="hidden" id="debt-id" />
+        <div id="gold-debt-visual" class="hidden rounded-2xl border border-amber-200 bg-gradient-to-r from-amber-50 to-yellow-50 p-4">
+          <div class="flex items-center gap-3">
+            <div class="w-12 h-12 rounded-full bg-amber-400 text-white flex items-center justify-center"><i id="gold-debt-type-icon" class="fas fa-cube text-2xl"></i></div>
+            <div><p class="text-xs text-amber-700 font-semibold">ALTIN İŞLEMİ</p><p id="gold-debt-type-text" class="font-bold text-gray-900">Gram altın</p><p class="text-xs text-gray-500">Tutar alanına TL değil altın miktarı girilir.</p></div>
+          </div>
+        </div>
         <div id="debt-name-field">
           <label class="block text-sm font-medium text-gray-600 mb-1.5">Borç Adı / Kurum</label>
           <div class="flex gap-2">
@@ -296,7 +302,7 @@
         </div>
         <div id="debt-amount-grid" class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block text-sm font-medium text-gray-600 mb-1.5">Tutar <span class="text-gray-400 font-normal text-xs">— her taksit</span></label>
+            <label class="block text-sm font-medium text-gray-600 mb-1.5"><span id="debt-amount-label">Tutar</span> <span id="debt-amount-hint" class="text-gray-400 font-normal text-xs">— her taksit</span></label>
             <input type="number" id="debt-total" required min="0.01" step="0.01" placeholder="2000"
                    class="w-full border border-gray-200 rounded-xl px-4 py-3 focus:ring-2 focus:ring-blue-500 outline-none" />
           </div>
@@ -607,7 +613,7 @@
     <div class="absolute inset-0 bg-black/40" onclick="closeNamePicker()"></div>
     <div class="absolute bottom-0 left-0 right-0 bg-white rounded-t-3xl max-h-[70vh] overflow-y-auto slide-up">
       <div class="sticky top-0 bg-white border-b border-gray-100 px-5 py-4 flex items-center justify-between rounded-t-3xl">
-        <h2 class="font-bold text-lg">Kayıtlı İsimler</h2>
+        <h2 id="name-picker-title" class="font-bold text-lg">Kayıtlı İsimler</h2>
         <button onclick="closeNamePicker()" class="text-gray-500 text-lg"><i class="fas fa-times"></i></button>
       </div>
       <div id="name-picker-list" class="p-4 space-y-2"></div>

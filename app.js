@@ -35,6 +35,9 @@ let savedDebtReturnMonth = null;
 let editingDayId = null;
 let pendingDebtDirection = 'payable';
 let ahlatciGoldCache = null;
+let goldFormInitial = null;
+let goldDebtMode = false;
+let namePickerScope = 'cash';
 
 const CURRENCIES = [
   { code: 'TRY', symbol: '₺', label: 'TRY ₺' },
@@ -799,29 +802,84 @@ function renderGold() {
     : t('Ahlatcı kuru alınamadı; son kayıtlı değer kullanılıyor.');
   renderGoldReceivables();
 }
+function readGoldDraft() {
+  return {
+    gram: Number(document.getElementById('gold-gram').value) || 0,
+    quarter: Number(document.getElementById('gold-quarter').value) || 0
+  };
+}
+function goldDraftChanged() {
+  if (!goldFormInitial) return false;
+  const draft = readGoldDraft();
+  return Math.abs(draft.gram - goldFormInitial.gram) > 0.0005 || draft.quarter !== goldFormInitial.quarter;
+}
 function openGoldModal() {
   document.getElementById('gold-gram').value = gold.gram || '';
   document.getElementById('gold-quarter').value = gold.quarter || '';
+  goldFormInitial = { gram: Number(gold.gram) || 0, quarter: Number(gold.quarter) || 0 };
   renderGold(); renderDays();
   document.getElementById('modal-gold').classList.remove('hidden');
   refreshGoldRates(true);
 }
-function closeGoldModal() { document.getElementById('modal-gold').classList.add('hidden'); }
+async function closeGoldModal(force) {
+  if (!force && goldDraftChanged()) {
+    const save = await requestConfirmation('Birikim miktarını değiştirdiniz. Değişiklikler kaydedilsin mi?', {}, { title: 'Kaydedilmemiş değişiklik', accept: 'Kaydet', tone: 'income' });
+    if (save) {
+      if (!saveGoldDraft()) return;
+    }
+  }
+  document.getElementById('modal-gold').classList.add('hidden');
+  goldFormInitial = null;
+}
+function saveGoldDraft() {
+  const next = { gram: Number(document.getElementById('gold-gram').value) || 0, quarter: Number(document.getElementById('gold-quarter').value) || 0, prices: { gram: goldPrice('GOLD_GRAM'), quarter: goldPrice('GOLD_QUARTER') }, updatedAt: new Date().toISOString() };
+  if ([next.gram, next.quarter, next.prices.gram, next.prices.quarter].some(function(v) { return v < 0; }) || !isWholeQuarter(next.quarter)) { showToast(t('Çeyrek altın tam adet olmalı')); return false; }
+  if (!commitData({ gold: next })) return false;
+  goldFormInitial = { gram: next.gram, quarter: next.quarter };
+  renderAll();
+  showToast(t('Altınlarım güncellendi'));
+  return true;
+}
 function saveGold(event) {
   event.preventDefault();
-  const next = { gram: Number(document.getElementById('gold-gram').value) || 0, quarter: Number(document.getElementById('gold-quarter').value) || 0, prices: { gram: goldPrice('GOLD_GRAM'), quarter: goldPrice('GOLD_QUARTER') }, updatedAt: new Date().toISOString() };
-  if ([next.gram, next.quarter, next.prices.gram, next.prices.quarter].some(function(v) { return v < 0; }) || !isWholeQuarter(next.quarter)) { showToast(t('Çeyrek altın tam adet olmalı')); return; }
-  if (!commitData({ gold: next })) return;
-  closeGoldModal(); renderAll(); showToast(t('Altınlarım güncellendi'));
+  if (!saveGoldDraft()) return;
+  closeGoldModal(true);
+}
+function updateGoldDebtForm() {
+  if (!goldDebtMode) return;
+  const select = document.getElementById('debt-currency');
+  const isQuarter = select.value === 'GOLD_QUARTER';
+  const amount = document.getElementById('debt-total');
+  const label = document.getElementById('debt-amount-label');
+  const hint = document.getElementById('debt-amount-hint');
+  const icon = document.getElementById('gold-debt-type-icon');
+  const typeText = document.getElementById('gold-debt-type-text');
+  if (label) label.textContent = isQuarter ? t('Miktar (çeyrek)') : t('Miktar (gram)');
+  if (hint) hint.textContent = t('— her taksit');
+  amount.placeholder = isQuarter ? 'Örn: 3' : 'Örn: 2,5';
+  amount.step = isQuarter ? '1' : '0.001';
+  amount.min = isQuarter ? '1' : '0.001';
+  if (icon) icon.className = isQuarter ? 'fas fa-coins text-2xl' : 'fas fa-cube text-2xl';
+  if (typeText) typeText.textContent = isQuarter ? t('Çeyrek altın') : t('Gram altın');
 }
 function openGoldDebt(direction) {
-  closeGoldModal();
+  closeGoldModal(true);
   pendingDebtDirection = direction === 'receivable' ? 'receivable' : 'payable';
   openDebtModal(null, null, selectedFilterMonthKey());
+  goldDebtMode = true;
+  namePickerScope = 'gold';
   document.getElementById('debt-modal-title').textContent = t(pendingDebtDirection === 'receivable' ? 'Altın Alacağı Ekle' : 'Altın Borcu Ekle');
+  document.getElementById('debt-panel').classList.remove('bg-[#f6f9ff]');
+  document.getElementById('debt-panel').classList.add('bg-[#fffaf0]');
+  document.getElementById('debt-header').classList.remove('bg-[#f6f9ff]', 'border-blue-100');
+  document.getElementById('debt-header').classList.add('bg-[#fffaf0]', 'border-amber-100');
+  document.getElementById('gold-debt-visual').classList.remove('hidden');
   const select = document.getElementById('debt-currency');
   select.innerHTML = CURRENCIES.filter(function(c) { return isGoldCurrency(c.code); }).map(function(c) { return '<option value="' + c.code + '">' + c.label + '</option>'; }).join('');
   select.value = 'GOLD_GRAM';
+  select.onchange = updateGoldDebtForm;
+  document.getElementById('debt-name').placeholder = pendingDebtDirection === 'receivable' ? 'Örn: Ayşe, altın günü...' : 'Örn: Gün parası, kuyumcu...';
+  updateGoldDebtForm();
 }
 function renderGoldReceivables() {
   const list = document.getElementById('gold-receivables'), wrap = document.getElementById('gold-receivables-wrap');
@@ -1475,6 +1533,16 @@ function selectedFilterMonthKey() {
 }
 function openDebtModal(editId, installmentIndex, monthKey, returnToMonth) {
   if (!canChangeRecords()) return;
+  goldDebtMode = false;
+  namePickerScope = 'cash';
+  const debtPanel = document.getElementById('debt-panel');
+  const debtHeader = document.getElementById('debt-header');
+  if (debtPanel) { debtPanel.classList.remove('bg-[#fffaf0]'); debtPanel.classList.add('bg-[#f6f9ff]'); }
+  if (debtHeader) { debtHeader.classList.remove('bg-[#fffaf0]', 'border-amber-100'); debtHeader.classList.add('bg-[#f6f9ff]', 'border-blue-100'); }
+  const goldVisual = document.getElementById('gold-debt-visual'); if (goldVisual) goldVisual.classList.add('hidden');
+  const debtNameInput = document.getElementById('debt-name'); if (debtNameInput) debtNameInput.placeholder = 'Örn: Axess, Troy...';
+  const debtAmount = document.getElementById('debt-total'); if (debtAmount) { debtAmount.placeholder = '2000'; debtAmount.step = '0.01'; debtAmount.min = '0.01'; }
+  const amountLabel = document.getElementById('debt-amount-label'); if (amountLabel) amountLabel.textContent = t('Tutar');
   const original = editId && debts.find(function(d) { return d.id === editId; });
   if (original && original.installmentCount > 1 && !Number.isInteger(installmentIndex)) installmentIndex = original.paidInstallments || 0;
   editingDebtId = editId || null;
@@ -1537,6 +1605,8 @@ function closeDebtModal(returnToMonth) {
   pendingDebtSave = null;
   debtReturnMonth = null;
   pendingDebtDirection = 'payable';
+  goldDebtMode = false;
+  namePickerScope = 'cash';
   if (returnToMonth !== false && monthKey) openMonthDebts(monthKey, monthTitleFromKey(monthKey));
 }
 function updateInstallmentPreview() {
@@ -2520,14 +2590,18 @@ function restoreGoogleSession() {
   showSyncWelcomeIfNeeded();
   syncNow(false);
 }
-function isNameHidden(name) {
-  return hiddenNames.indexOf(name) >= 0;
+function isNameHidden(name, scope) {
+  const scoped = (scope || 'cash') + ':' + name;
+  return hiddenNames.indexOf(scoped) >= 0 || hiddenNames.indexOf(name) >= 0;
 }
-function getSavedNames() {
+function debtNameScope(debt) { return isGoldCurrency(debt && debt.currency) ? 'gold' : 'cash'; }
+function getSavedNames(scope) {
+  scope = scope || namePickerScope || 'cash';
   const names = [];
   const seen = new Set();
   debts.forEach(function(d) {
-    if (d.name && !seen.has(d.name) && !isNameHidden(d.name)) {
+    if (debtNameScope(d) !== scope) return;
+    if (d.name && !seen.has(d.name) && !isNameHidden(d.name, scope)) {
       seen.add(d.name);
       names.push(d.name);
     }
@@ -2535,8 +2609,9 @@ function getSavedNames() {
   names.sort();
   return names;
 }
-function lastSavedDayForName(name) {
-  const record = debts.slice().reverse().find(function(d) { return d.name === name && /^\d{4}-\d{2}-\d{2}$/.test(d.startDate); });
+function lastSavedDayForName(name, scope) {
+  scope = scope || namePickerScope || 'cash';
+  const record = debts.slice().reverse().find(function(d) { return debtNameScope(d) === scope && d.name === name && /^\d{4}-\d{2}-\d{2}$/.test(d.startDate); });
   return record ? Number(record.startDate.substring(8, 10)) : null;
 }
 function dateWithSavedDay(monthKey, day) {
@@ -2548,7 +2623,8 @@ function dateWithSavedDay(monthKey, day) {
 }
 function removeSavedName(name) {
   if (!name || !canChangeRecords()) return;
-  if (hiddenNames.indexOf(name) < 0 && !commitData({ hiddenNames: hiddenNames.concat([name]) })) return;
+  const key = (namePickerScope || 'cash') + ':' + name;
+  if (hiddenNames.indexOf(key) < 0 && !commitData({ hiddenNames: hiddenNames.concat([key]) })) return;
   showToast(t('İsim listeden kaldırıldı'));
   openNamePicker();
 }
@@ -2557,7 +2633,9 @@ function openNamePicker() {
   const list = document.getElementById('name-picker-list');
   const empty = document.getElementById('name-picker-empty');
   list.innerHTML = '';
-  const names = getSavedNames();
+  const names = getSavedNames(namePickerScope);
+  const title = document.getElementById('name-picker-title');
+  if (title) title.textContent = t(namePickerScope === 'gold' ? 'Kayıtlı Altın İsimleri' : 'Kayıtlı İsimler');
   if (names.length === 0) empty.classList.remove('hidden');
   else {
     empty.classList.add('hidden');
@@ -2572,7 +2650,7 @@ function openNamePicker() {
         document.getElementById('debt-name').value = n;
         if (!editingDebtId) {
           const dueInput = document.getElementById('debt-due');
-          const day = lastSavedDayForName(n);
+          const day = lastSavedDayForName(n, namePickerScope);
           const selectedMonth = (dueInput.value || defaultDateForMonth(selectedMonthContext)).substring(0, 7);
           const suggestedDate = dateWithSavedDay(selectedMonth, day);
           if (suggestedDate) dueInput.value = suggestedDate;
