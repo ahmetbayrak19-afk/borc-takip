@@ -2043,6 +2043,7 @@ function validateBackup(data, skipRelations) {
     return validRecord(d) && validCurrency(d) && typeof d.name === 'string' && validDate(d.startDate)
       && (d.direction === undefined || d.direction === 'payable' || d.direction === 'receivable')
       && validAmount(d.installmentAmount ?? d.totalAmount)
+      && ((d.currency || 'TRY') !== 'GOLD_QUARTER' || isWholeQuarter(d.installmentAmount ?? d.totalAmount))
       && (d.totalAmount === undefined || validAmount(d.totalAmount))
       && Number.isInteger(count) && count >= 1 && count <= 120
       && Number.isInteger(d.paidInstallments ?? 0) && (d.paidInstallments ?? 0) >= 0 && (d.paidInstallments ?? 0) <= count
@@ -2062,7 +2063,8 @@ function validateBackup(data, skipRelations) {
     return validRecord(p) && validCurrency(p) && validId(p.debtId) && typeof p.debtName === 'string'
       && Number.isInteger(p.installmentIndex) && p.installmentIndex >= 0 && p.installmentIndex < 120 && validAmount(p.amount) && p.amount > 0
       && (p.source === undefined || p.source === 'salary' || p.source === 'extra' || p.source === 'gold_holdings') && (p.adjustmentId == null || validId(p.adjustmentId))
-      && (p.dayId == null || validId(p.dayId)) && (p.goldUsed == null || ['gram', 'quarter'].includes(p.goldUsed.key) && validAmount(p.goldUsed.amount) && p.goldUsed.amount > 0)
+      && (p.dayId == null || validId(p.dayId)) && (p.goldUsed == null || ['gram', 'quarter'].includes(p.goldUsed.key) && validAmount(p.goldUsed.amount) && p.goldUsed.amount > 0 && (p.goldUsed.key !== 'quarter' || isWholeQuarter(p.goldUsed.amount)))
+      && ((p.currency || 'TRY') !== 'GOLD_QUARTER' || isWholeQuarter(p.amount))
       && validDate(p.dueDate) && typeof p.paidAt === 'string' && Number.isFinite(Date.parse(p.paidAt));
   })) || !(data.hiddenNames === undefined || Array.isArray(data.hiddenNames) && data.hiddenNames.every(function(n) { return typeof n === 'string'; })) || !validGold(data.gold) || !validDays(data.days)) {
     throw new Error(t('Geçersiz yedek kayıtları'));
