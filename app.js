@@ -1603,6 +1603,7 @@ function openDebtModal(editId, installmentIndex, monthKey, returnToMonth) {
 }
 function closeDebtModal(returnToMonth) {
   const monthKey = debtReturnMonth;
+  const returnToGold = goldDebtMode;
   document.getElementById('modal-debt').classList.add('hidden');
   editingDebtId = null;
   editingInstallmentIndex = null;
@@ -1611,6 +1612,7 @@ function closeDebtModal(returnToMonth) {
   pendingDebtDirection = 'payable';
   goldDebtMode = false;
   namePickerScope = 'cash';
+  if (returnToGold) { openGoldModal(); return; }
   if (returnToMonth !== false && monthKey) openMonthDebts(monthKey, monthTitleFromKey(monthKey));
 }
 function updateInstallmentPreview() {
@@ -1698,11 +1700,12 @@ function persistDebt(debt, wasEdited, editedInstallment) {
   closeDebtModal(false);
   renderAll();
   if (editId || wasEdited) {
-    if (returnMonth) openMonthDebts(returnMonth, monthTitleFromKey(returnMonth));
+    if (isGoldCurrency(debt.currency)) openGoldModal();
+    else if (returnMonth) openMonthDebts(returnMonth, monthTitleFromKey(returnMonth));
     showToast(t('{detail} olarak güncellendi', { detail: detail }), 5200);
-  } else if (debt.direction === 'receivable') {
+  } else if (isGoldCurrency(debt.currency)) {
     openGoldModal();
-    showToast(t('Altın alacağı eklendi'));
+    showToast(t(debt.direction === 'receivable' ? 'Altın alacağı eklendi' : 'Altın borcu eklendi'));
   } else showDebtSavedModal(debt, returnMonth);
   scheduleDueNotifications();
   return true;
