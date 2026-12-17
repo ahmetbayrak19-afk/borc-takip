@@ -218,7 +218,7 @@ function renderConfirmation() {
   const income = p.options.tone === 'income';
   document.getElementById('confirm-title').textContent = t(p.options.title || 'Silme onayı');
   document.getElementById('confirm-message').textContent = t(p.source, p.values);
-  document.getElementById('confirm-cancel').textContent = t('İptal');
+  document.getElementById('confirm-cancel').textContent = t(p.options.cancel || 'İptal');
   document.getElementById('confirm-accept').textContent = t(p.options.accept || 'Sil');
   document.getElementById('confirm-accept').className = 'rounded-xl text-white py-3 px-3 font-semibold ' + (income ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-blue-600 hover:bg-blue-700');
   document.getElementById('confirm-icon').className = 'w-12 h-12 rounded-2xl flex items-center justify-center text-xl mb-4 ' + (income ? 'bg-emerald-50 text-emerald-600' : 'bg-blue-50 text-blue-600');
@@ -823,7 +823,7 @@ function openGoldModal() {
 }
 async function closeGoldModal(force) {
   if (!force && goldDraftChanged()) {
-    const save = await requestConfirmation('Birikim miktarını değiştirdiniz. Değişiklikler kaydedilsin mi?', {}, { title: 'Kaydedilmemiş değişiklik', accept: 'Kaydet', tone: 'income' });
+    const save = await requestConfirmation('Birikim miktarını değiştirdiniz. Değişiklikler kaydedilsin mi?', {}, { title: 'Kaydedilmemiş değişiklik', accept: 'Kaydet', cancel: 'Kaydetme', tone: 'income' });
     if (save) {
       if (!saveGoldDraft()) return;
     }
@@ -862,8 +862,8 @@ function updateGoldDebtForm() {
   if (icon) icon.className = isQuarter ? 'fas fa-coins text-2xl' : 'fas fa-cube text-2xl';
   if (typeText) typeText.textContent = isQuarter ? t('Çeyrek altın') : t('Gram altın');
 }
-function openGoldDebt(direction) {
-  closeGoldModal(true);
+async function openGoldDebt(direction) {
+  await closeGoldModal();
   pendingDebtDirection = direction === 'receivable' ? 'receivable' : 'payable';
   openDebtModal(null, null, selectedFilterMonthKey());
   goldDebtMode = true;
@@ -880,6 +880,10 @@ function openGoldDebt(direction) {
   select.onchange = updateGoldDebtForm;
   document.getElementById('debt-name').placeholder = pendingDebtDirection === 'receivable' ? 'Örn: Ayşe, altın günü...' : 'Örn: Gün parası, kuyumcu...';
   updateGoldDebtForm();
+}
+async function openDayFromGold() {
+  await closeGoldModal();
+  openDayModal();
 }
 function renderGoldReceivables() {
   const list = document.getElementById('gold-receivables'), wrap = document.getElementById('gold-receivables-wrap');
@@ -1685,7 +1689,8 @@ function persistDebt(debt, wasEdited, editedInstallment) {
   } else {
     nextDebts.push(debt);
   }
-  if (!commitData({ debts: nextDebts, hiddenNames: hiddenNames.filter(function(x) { return x !== debt.name; }) })) return false;
+  const savedScopeKey = debtNameScope(debt) + ':' + debt.name;
+  if (!commitData({ debts: nextDebts, hiddenNames: hiddenNames.filter(function(x) { return x !== debt.name && x !== savedScopeKey; }) })) return false;
   const date = editedInstallment?.dueDate || debt.startDate;
   const amount = editedInstallment?.amount ?? debt.installmentAmount;
   const detail = debt.name + ' · ' + formatDateTR(date) + ' · ' + formatMoney(amount, debt.currency) + ((debt.installmentCount || 1) > 1 ? t(' · {count} taksit', { count: debt.installmentCount }) : '');
