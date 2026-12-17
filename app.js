@@ -902,7 +902,7 @@ async function undoGoldReceivable(id, installmentIndex) {
     if (!commitData({ debts: debts.map(function(d) { return d.id === id ? debt : d; }), gold: nextGold })) return;
     renderAll(); showToast(t('Tahsilat geri alındı')); return;
   }
-  const idx = Number(installmentIndex);
+  const idx = Number.isInteger(installmentIndex) ? installmentIndex : 0;
   const collection = original.goldCollections && original.goldCollections[idx];
   if (!collection) return;
   if (Number(gold[collection.key] || 0) < Number(collection.amount || 0)) { showToast(t('Geri almak için Altınlarımda yeterli miktar yok')); return; }

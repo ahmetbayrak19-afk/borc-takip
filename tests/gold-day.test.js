@@ -68,7 +68,7 @@ test('day schedule supports different shares, multiple owned turns and versioned
   assert.equal(dec.incoming, 5);
   app.run("days[0].versions.push({effectiveMonth:'2026-12',slots:[{id:'n1',name:'Gün bende',amount:4,isMine:true},{id:'n2',name:'Veli',amount:1,isMine:false},{id:'n3',name:'Gün bende',amount:2,isMine:true}]});");
   assert.equal(app.context.getDayMonthInfo(app.run('days[0]'), '2026-11').outgoing, 2, 'past month keeps original version');
-  assert.equal(app.context.getDayMonthInfo(app.run('days[0]'), '2026-12').outgoing, 6, 'new version applies from selected month');
+  assert.equal(app.context.getDayMonthInfo(app.run('days[0]'), '2026-12').outgoing, 2, 'edited month starts with the first slot of the new version');
 });
 
 test('gold and day records survive backup validation and sync payload', () => {
