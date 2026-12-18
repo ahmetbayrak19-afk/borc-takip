@@ -933,6 +933,7 @@ async function openGoldDebt(direction) {
   select.onchange = updateGoldDebtForm;
   document.getElementById('debt-name').placeholder = pendingDebtDirection === 'receivable' ? 'Örn: Ayşe, altın günü...' : 'Örn: Gün parası, kuyumcu...';
   updateGoldDebtForm();
+  debtFormInitial = readDebtFormSnapshot();
 }
 async function openDayFromGold() {
   await closeGoldModal();
@@ -1548,7 +1549,7 @@ function updateGoldPaymentPreview() {
     preview.textContent = t('Borcu TL karşılığına çevirmek için güncel döviz kuru alınamadı.');
     return;
   }
-  const unitPrice = goldPaymentRateMode === 'market' ? goldPrice('GOLD_GRAM') : Number(document.getElementById('gold-payment-unit-price').value);
+  const unitPrice = goldPaymentRateMode === 'market' ? round2(goldPrice('GOLD_GRAM')) : Number(document.getElementById('gold-payment-unit-price').value);
   if (!(unitPrice > 0)) {
     amountEl.value = '';
     preview.textContent = goldPaymentRateMode === 'market' ? t('Ahlatcı gram fiyatı alınamadı.') : t('Bozdurduğun gram fiyatını gir.');
@@ -1582,7 +1583,7 @@ function submitGoldPayment() {
     }
   } else {
     const targetTL = amountToTRY(pendingPay.amount, pendingCurrency);
-    unitPrice = goldPaymentRateMode === 'market' ? goldPrice('GOLD_GRAM') : Number(document.getElementById('gold-payment-unit-price').value);
+    unitPrice = goldPaymentRateMode === 'market' ? round2(goldPrice('GOLD_GRAM')) : Number(document.getElementById('gold-payment-unit-price').value);
     if (!(targetTL > 0) || !(unitPrice > 0) || !hasMaxTwoDecimals(unitPrice) || unitPrice > 10000000) {
       showToast(t('Geçerli gram fiyatı girin veya Ahlatcı yaklaşık fiyatını kullanın')); return;
     }
