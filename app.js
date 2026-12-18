@@ -931,7 +931,7 @@ async function openGoldDebt(direction) {
   select.innerHTML = CURRENCIES.filter(function(c) { return isGoldCurrency(c.code); }).map(function(c) { return '<option value="' + c.code + '">' + c.label + '</option>'; }).join('');
   select.value = 'GOLD_GRAM';
   select.onchange = updateGoldDebtForm;
-  document.getElementById('debt-name').placeholder = pendingDebtDirection === 'receivable' ? 'Örn: Ayşe, altın günü...' : 'Örn: Gün parası, kuyumcu...';
+  document.getElementById('debt-name').placeholder = pendingDebtDirection === 'receivable' ? 'Örn: Ayşe, Mehmet...' : 'Örn: Kuyumcu, Ali...';
   updateGoldDebtForm();
   debtFormInitial = readDebtFormSnapshot();
 }
