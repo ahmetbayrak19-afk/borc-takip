@@ -238,11 +238,62 @@ test('shorter edited day schedule ends at the end of the latest version', () => 
 });
 
 
-test('gold values reject more than two decimal places', () => {
+test('legacy three-decimal gram values are accepted and normalized to two decimals', () => {
   const app = createApp();
+  const data = backup([debt({ currency: 'GOLD_GRAM', installmentCount: 1, installmentAmount: 1.005, totalAmount: 1.005 })]);
+  data.gold = { gram: 2.345, quarter: 0, prices: { gram: 6000, quarter: 10000 }, updatedAt: null };
+  const normalized = app.context.normalizeRecords(app.context.validateBackup(data));
+  assert.equal(normalized.gold.gram, 2.35);
+  assert.equal(normalized.debts[0].installmentAmount, 1.01);
+  assert.equal(normalized.debts[0].totalAmount, 1.01);
+});
+
+
+test('deleting a collected gold receivable removes the collected gold from holdings', async () => {
+  const app = createApp();
+  const receivable = debt({ currency: 'GOLD_GRAM', installmentCount: 1, installmentAmount: 2, totalAmount: 2, direction: 'receivable' });
+  const data = backup([receivable]);
+  data.gold = { gram: 1, quarter: 0, prices: { gram: 6000, quarter: 10000 }, updatedAt: null };
+  seed(app, data);
+  await app.context.collectGoldReceivable('debt1', 0);
+  assert.equal(app.run('gold.gram'), 3);
+  await app.context.deleteDebt('debt1');
+  assert.equal(app.run('debts.length'), 0);
+  assert.equal(app.run('gold.gram'), 1);
+});
+
+test('selling gold deducts holdings and creates one-time TRY income in the selected month', () => {
+  const app = createApp({ now: '2026-12-18T09:00:00Z' });
   const data = backup([]);
-  data.gold = { gram: 1.001, quarter: 0, prices: { gram: 6000, quarter: 10000 }, updatedAt: null };
-  assert.throws(() => app.context.validateBackup(data));
-  const data2 = backup([debt({ currency: 'GOLD_GRAM', installmentCount: 1, installmentAmount: 1.001, totalAmount: 1.001 })]);
-  assert.throws(() => app.context.validateBackup(data2));
+  data.gold = { gram: 5, quarter: 2, prices: { gram: 6000, quarter: 10000 }, updatedAt: null };
+  seed(app, data);
+  app.run("currentFilter='month-1';");
+  app.context.openGoldSaleModal();
+  app.document.getElementById('gold-sale-type').value = 'gram';
+  app.document.getElementById('gold-sale-amount').value = '1.5';
+  app.document.getElementById('gold-sale-unit-price').value = '6100';
+  app.context.setGoldSaleRateMode('manual');
+  app.context.submitGoldSale();
+  assert.equal(app.run('gold.gram'), 3.5);
+  assert.equal(app.run('incomes.length'), 1);
+  assert.equal(app.run('incomes[0].name'), 'Bozdurulan altın');
+  assert.equal(app.run('incomes[0].amount'), 9150);
+  assert.equal(app.run('incomes[0].startMonth'), '2027-01');
+  assert.equal(app.run('incomes[0].currency'), 'TRY');
+});
+
+test('deleting gold-sale income restores the sold gold', async () => {
+  const app = createApp({ now: '2026-12-18T09:00:00Z' });
+  const data = backup([]);
+  data.gold = { gram: 5, quarter: 0, prices: { gram: 6000, quarter: 10000 }, updatedAt: null };
+  seed(app, data);
+  app.context.openGoldSaleModal();
+  app.document.getElementById('gold-sale-type').value = 'gram';
+  app.document.getElementById('gold-sale-amount').value = '1';
+  app.document.getElementById('gold-sale-unit-price').value = '6000';
+  app.context.submitGoldSale();
+  const incomeId = app.run('incomes[0].id');
+  await app.context.deleteIncome(incomeId);
+  assert.equal(app.run('gold.gram'), 5);
+  assert.equal(app.run('incomes.length'), 0);
 });
