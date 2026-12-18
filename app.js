@@ -38,6 +38,33 @@ let ahlatciGoldCache = null;
 let goldFormInitial = null;
 let goldDebtMode = false;
 let namePickerScope = 'cash';
+let editingIncomeId = null;
+let pendingIncomeEdit = null;
+let pendingIncomeDelete = null;
+let debtFormInitial = null;
+let incomeFormInitial = null;
+let dayFormInitial = null;
+let goldPaymentRateMode = 'manual';
+
+const MAX_AMOUNTS = {
+  TRY: 1000000000,
+  USD: 25000000,
+  EUR: 25000000,
+  GBP: 25000000,
+  CHF: 25000000,
+  SAR: 100000000,
+  AED: 100000000,
+  GOLD_GRAM: 100000,
+  GOLD_QUARTER: 50000
+};
+function round2(value) { return Math.round((Number(value) + Number.EPSILON) * 100) / 100; }
+function hasMaxTwoDecimals(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && Math.abs(n * 100 - Math.round(n * 100)) < 1e-7;
+}
+function amountLimitForCurrency(code) { return MAX_AMOUNTS[code] || 1000000000; }
+function normalizeNameKey(name) { return String(name || '').trim().toLocaleLowerCase(getLocale()); }
+function previousMonthKey(monthKey) { return addMonths(monthKey + '-01', -1).substring(0, 7); }
 
 const CURRENCIES = [
   { code: 'TRY', symbol: '₺', label: 'TRY ₺' },
@@ -115,7 +142,7 @@ function currencyMeta(code) {
 }
 function formatMoney(amount, currency) {
   currency = currency || 'TRY';
-  if (currency === 'GOLD_GRAM') return (Number(amount) || 0).toLocaleString(getLocale(), { maximumFractionDigits: 3 }) + ' gr';
+  if (currency === 'GOLD_GRAM') return (Number(amount) || 0).toLocaleString(getLocale(), { maximumFractionDigits: 2 }) + ' gr';
   if (currency === 'GOLD_QUARTER') return (Number(amount) || 0).toLocaleString(getLocale(), { maximumFractionDigits: 2 }) + ' çeyrek';
   try {
     return new Intl.NumberFormat(getLocale(), { style: 'currency', currency: currency, minimumFractionDigits: 2 }).format(amount || 0);
@@ -288,6 +315,13 @@ function normalizeRecords(data) {
     if (!i.type) i.type = 'recurring';
     if (!i.startMonth) {
       i.startMonth = (i.createdAt && String(i.createdAt).substring(0, 7)) || '2020-01';
+    }
+    if (i.type === 'recurring') {
+      i.excludedMonths = Array.isArray(i.excludedMonths) ? i.excludedMonths : [];
+      i.versions = Array.isArray(i.versions) ? i.versions : [];
+      i.versions = i.versions.filter(function(v) {
+        return v && /^\d{4}-\d{2}$/.test(v.effectiveMonth || '') && Number.isFinite(Number(v.amount));
+      }).sort(function(a, b) { return a.effectiveMonth.localeCompare(b.effectiveMonth); });
     }
   });
   return result;
@@ -623,19 +657,33 @@ function incomeAppliesToMonth(inc, monthKey) {
     return key === monthKey;
   }
   const start = inc.startMonth || (inc.createdAt && String(inc.createdAt).substring(0, 7)) || '2020-01';
-  return start <= monthKey;
+  if (start > monthKey) return false;
+  if (inc.endMonth && monthKey > inc.endMonth) return false;
+  if (Array.isArray(inc.excludedMonths) && inc.excludedMonths.includes(monthKey)) return false;
+  return true;
+}
+function incomeAmountForMonth(inc, monthKey) {
+  let amount = Number(inc && inc.amount) || 0;
+  if (!inc || (inc.type || 'recurring') !== 'recurring') return round2(amount);
+  (inc.versions || []).filter(function(v) { return v.effectiveMonth <= monthKey; })
+    .sort(function(a, b) { return a.effectiveMonth.localeCompare(b.effectiveMonth); })
+    .forEach(function(v) { amount = Number(v.amount); });
+  return round2(amount);
+}
+function selectedIncomeMonthKey() {
+  return getMonthKeyForOffset(getFilterMonthOffset(currentFilter));
 }
 function getEffectiveIncomeByCurrency(monthKey) {
   const map = {};
   incomes.forEach(function(inc) {
     if (!incomeAppliesToMonth(inc, monthKey)) return;
     const c = inc.currency || 'TRY';
-    map[c] = (map[c] || 0) + (Number(inc.amount) || 0);
+    map[c] = round2((map[c] || 0) + incomeAmountForMonth(inc, monthKey));
   });
   adjustments.forEach(function(adj) {
     if (adj.monthKey !== monthKey) return;
     const c = adj.currency || 'TRY';
-    map[c] = (map[c] || 0) - (Number(adj.amount) || 0);
+    map[c] = round2((map[c] || 0) - (Number(adj.amount) || 0));
   });
   return map;
 }
@@ -743,7 +791,7 @@ function renderIncomes() {
   const list = document.getElementById('income-list');
   const empty = document.getElementById('income-empty');
   list.innerHTML = '';
-  const monthKey = getMonthKeyForOffset(getFilterMonthOffset(currentFilter));
+  const monthKey = selectedIncomeMonthKey();
   const visible = incomes.filter(function(inc) { return incomeAppliesToMonth(inc, monthKey); });
   const dayReceipts = days.map(function(day) {
     return { day: day, info: getDayMonthInfo(day, monthKey) };
@@ -753,12 +801,13 @@ function renderIncomes() {
   visible.forEach(function(inc) {
     const cur = inc.currency || 'TRY';
     const type = inc.type || 'recurring';
+    const effectiveAmount = incomeAmountForMonth(inc, monthKey);
     const sub = type === 'once'
       ? t('Tek seferlik · {date}', { date: formatCompactDate(inc.date || (inc.startMonth + '-01')) })
       : t('Düzenli · her ay · {currency}', { currency: cur });
     const el = document.createElement('div');
     el.className = 'income-card bg-white rounded-xl p-3.5 card-shadow fade-in';
-    el.innerHTML = '<div class="income-icon w-10 h-10 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center"><i class="fas fa-wallet" aria-hidden="true"></i></div><p class="income-name font-medium text-gray-900">' + escapeHtml(inc.name) + '</p><span class="income-amount font-semibold text-emerald-600">' + formatMoney(inc.amount, cur) + '</span><p class="income-meta text-xs text-gray-500">' + sub + '</p><button type="button" onclick="deleteIncome(\'' + inc.id + '\')" class="income-delete text-gray-400 hover:text-emerald-600" aria-label="' + t('Geliri sil') + '" title="' + t('Sil') + '"><i class="fas fa-trash-alt text-sm" aria-hidden="true"></i></button>';
+    el.innerHTML = '<div class="income-icon w-10 h-10 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center"><i class="fas fa-wallet" aria-hidden="true"></i></div><p class="income-name font-medium text-gray-900">' + escapeHtml(inc.name) + '</p><span class="income-amount font-semibold text-emerald-600">' + formatMoney(effectiveAmount, cur) + '</span><p class="income-meta text-xs text-gray-500">' + sub + '</p><div class="income-actions"><button type="button" onclick="editIncome(\'' + inc.id + '\')" class="text-gray-400 hover:text-blue-600" aria-label="' + t('Geliri düzenle') + '" title="' + t('Düzenle') + '"><i class="fas fa-pen text-sm" aria-hidden="true"></i></button><button type="button" onclick="deleteIncome(\'' + inc.id + '\')" class="text-gray-400 hover:text-red-600" aria-label="' + t('Geliri sil') + '" title="' + t('Sil') + '"><i class="fas fa-trash-alt text-sm" aria-hidden="true"></i></button></div>';
     list.appendChild(el);
   });
   dayReceipts.forEach(function(row) {
@@ -1812,17 +1861,48 @@ function setIncomeType(type) {
   if (amtLbl) amtLbl.textContent = t(incomeType === 'once' ? 'Tutar' : 'Aylık Tutar');
   if (dateEl && !dateEl.value) dateEl.value = todayStr();
 }
-function openIncomeModal() {
-  if (!canChangeRecords()) return;
-  document.getElementById('income-name').value = '';
-  document.getElementById('income-amount').value = '';
-  fillCurrencySelects();
-  document.getElementById('income-currency').value = 'TRY';
-  const dateEl = document.getElementById('income-date');
-  if (dateEl) dateEl.value = todayStr();
-  setIncomeType('recurring');
-  document.getElementById('modal-income').classList.remove('hidden');
+function readIncomeFormSnapshot() {
+  return JSON.stringify({
+    name: document.getElementById('income-name').value,
+    amount: document.getElementById('income-amount').value,
+    currency: document.getElementById('income-currency').value,
+    type: incomeType,
+    date: document.getElementById('income-date').value
+  });
 }
+function openIncomeModal(id) {
+  if (!canChangeRecords()) return;
+  editingIncomeId = typeof id === 'string' ? id : null;
+  const existing = editingIncomeId && incomes.find(function(i) { return i.id === editingIncomeId; });
+  document.getElementById('income-name').value = existing ? existing.name : '';
+  document.getElementById('income-amount').value = existing ? incomeAmountForMonth(existing, selectedIncomeMonthKey()) : '';
+  fillCurrencySelects();
+  document.getElementById('income-currency').value = existing ? (existing.currency || 'TRY') : 'TRY';
+  const dateEl = document.getElementById('income-date');
+  if (dateEl) dateEl.value = existing && existing.type === 'once' ? existing.date : todayStr();
+  setIncomeType(existing ? (existing.type || 'recurring') : 'recurring');
+  const lockType = !!existing;
+  document.getElementById('income-type-recurring').disabled = lockType;
+  document.getElementById('income-type-once').disabled = lockType;
+  const title = document.getElementById('income-modal-title');
+  if (title) title.textContent = t(existing ? 'Geliri Düzenle' : 'Gelir Ekle');
+  document.getElementById('modal-income').classList.remove('hidden');
+  incomeFormInitial = readIncomeFormSnapshot();
+}
+async function closeIncomeModal(force) {
+  if (!force && incomeFormInitial !== null && readIncomeFormSnapshot() !== incomeFormInitial) {
+    const save = await requestConfirmation('Gelir bilgilerinde kaydedilmemiş değişiklikler var. Kaydetmek istiyor musunuz?', {}, { title: 'Kaydedilmemiş değişiklik', accept: 'Kaydet', cancel: 'Kaydetme', tone: 'income' });
+    if (save) { saveIncome({ preventDefault: function() {} }); return false; }
+  }
+  document.getElementById('modal-income').classList.add('hidden');
+  editingIncomeId = null;
+  pendingIncomeEdit = null;
+  incomeFormInitial = null;
+  document.getElementById('income-type-recurring').disabled = false;
+  document.getElementById('income-type-once').disabled = false;
+  return true;
+}
+function editIncome(id) { openIncomeModal(id); }
 function closeIncomeModal() {
   document.getElementById('modal-income').classList.add('hidden');
 }
@@ -1834,33 +1914,106 @@ function saveIncome(e) {
   const currency = document.getElementById('income-currency').value || 'TRY';
   const type = incomeType === 'once' ? 'once' : 'recurring';
   const dateVal = (document.getElementById('income-date') && document.getElementById('income-date').value) || todayStr();
-  if (!name || !Number.isFinite(amount) || amount <= 0) { showToast(t('Eksik bilgi')); return; }
+  if (!name || name.length > 100 || !Number.isFinite(amount) || amount <= 0 || !hasMaxTwoDecimals(amount)) {
+    showToast(t('Eksik veya geçersiz bilgi · tutar en fazla 2 ondalık olabilir')); return;
+  }
+  if (amount > amountLimitForCurrency(currency)) { showToast(t('Bu para birimi için izin verilen en yüksek tutar aşıldı')); return; }
   if (type === 'once' && !dateVal) { showToast(t('Tarih seçin')); return; }
+  const existing = editingIncomeId && incomes.find(function(i) { return i.id === editingIncomeId; });
+  if (existing) {
+    const candidate = Object.assign({}, copyRecords(existing), { name: name, currency: currency });
+    if ((existing.type || 'recurring') === 'once') {
+      candidate.amount = round2(amount);
+      candidate.date = dateVal;
+      candidate.startMonth = dateVal.substring(0, 7);
+      if (!commitData({ incomes: incomes.map(function(i) { return i.id === candidate.id ? candidate : i; }) })) return;
+      closeIncomeModal(true); renderAll(); showToast(t('Gelir güncellendi')); return;
+    }
+    const monthKey = selectedIncomeMonthKey();
+    const currentAmount = incomeAmountForMonth(existing, monthKey);
+    if (Math.abs(currentAmount - amount) > 0.000001) {
+      pendingIncomeEdit = { candidate: Object.assign(candidate, { amount: round2(amount) }), monthKey: monthKey };
+      document.getElementById('income-edit-scope-info').textContent = t('{name} · yeni tutar {amount}', { name: name, amount: formatMoney(amount, currency) });
+      document.getElementById('modal-income-edit-scope').classList.remove('hidden');
+      return;
+    }
+    if (!commitData({ incomes: incomes.map(function(i) { return i.id === candidate.id ? candidate : i; }) })) return;
+    closeIncomeModal(true); renderAll(); showToast(t('Gelir güncellendi')); return;
+  }
   const startMonth = type === 'once' ? dateVal.substring(0, 7) : todayStr().substring(0, 7);
   const income = {
-    id: uid(),
-    name: name,
-    amount: amount,
-    currency: currency,
-    type: type,
-    date: type === 'once' ? dateVal : null,
-    startMonth: startMonth,
+    id: uid(), name: name, amount: round2(amount), currency: currency, type: type,
+    date: type === 'once' ? dateVal : null, startMonth: startMonth,
+    excludedMonths: type === 'recurring' ? [] : undefined,
+    versions: type === 'recurring' ? [] : undefined,
     createdAt: new Date().toISOString()
   };
   if (!commitData({ incomes: incomes.concat([income]) })) return;
-  closeIncomeModal();
+  closeIncomeModal(true);
   showToast(t(type === 'once' ? 'Tek seferlik gelir eklendi' : 'Düzenli gelir eklendi'));
   renderAll();
+}
+function applyIncomeEdit(scope) {
+  if (!pendingIncomeEdit || !canChangeRecords()) return;
+  const candidate = copyRecords(pendingIncomeEdit.candidate);
+  const monthKey = pendingIncomeEdit.monthKey;
+  const current = incomes.find(function(i) { return i.id === candidate.id; });
+  if (!current) { cancelIncomeEditScope(); return; }
+  if (scope === 'all') {
+    candidate.amount = round2(candidate.amount);
+    candidate.versions = [];
+  } else {
+    const newAmount = round2(candidate.amount);
+    candidate.amount = Number(current.amount) || 0;
+    candidate.versions = (current.versions || []).filter(function(v) { return v.effectiveMonth < monthKey; });
+    if (monthKey <= candidate.startMonth) candidate.amount = newAmount;
+    else candidate.versions.push({ effectiveMonth: monthKey, amount: newAmount });
+  }
+  if (!commitData({ incomes: incomes.map(function(i) { return i.id === candidate.id ? candidate : i; }) })) return;
+  document.getElementById('modal-income-edit-scope').classList.add('hidden');
+  pendingIncomeEdit = null;
+  closeIncomeModal(true);
+  renderAll();
+  showToast(t('Gelir güncellendi'));
+}
+function cancelIncomeEditScope() {
+  document.getElementById('modal-income-edit-scope').classList.add('hidden');
+  pendingIncomeEdit = null;
 }
 async function deleteIncome(id) {
   if (!canChangeRecords()) return;
   const income = incomes.find(function(i) { return i.id === id; });
   if (!income) return;
-  if (!(await requestConfirmation('“{name}” geliri silinsin mi?', { name: income.name }, { tone: 'income' })) || !canChangeRecords()) return;
-  if (!incomes.some(function(i) { return i.id === id; })) return;
+  if ((income.type || 'recurring') === 'recurring') {
+    pendingIncomeDelete = { id: id, monthKey: selectedIncomeMonthKey() };
+    document.getElementById('income-delete-scope-info').textContent = t('{name} · {month}', { name: income.name, month: monthTitleFromKey(pendingIncomeDelete.monthKey) });
+    document.getElementById('modal-income-delete-scope').classList.remove('hidden');
+    return;
+  }
+  if (!(await requestConfirmation('“{name}” tek seferlik geliri silinsin mi?', { name: income.name }, { tone: 'income' })) || !canChangeRecords()) return;
   if (!commitData({ incomes: incomes.filter(function(i) { return i.id !== id; }) })) return;
-  showToast(t('Gelir silindi'));
-  renderAll();
+  showToast(t('Gelir silindi')); renderAll();
+}
+function closeIncomeDeleteScope() {
+  document.getElementById('modal-income-delete-scope').classList.add('hidden');
+  pendingIncomeDelete = null;
+}
+function applyIncomeDelete(scope) {
+  if (!pendingIncomeDelete || !canChangeRecords()) return;
+  const target = incomes.find(function(i) { return i.id === pendingIncomeDelete.id; });
+  if (!target) { closeIncomeDeleteScope(); return; }
+  const monthKey = pendingIncomeDelete.monthKey;
+  let next = incomes.slice();
+  if (scope === 'all' || (scope === 'from-month' && monthKey <= target.startMonth)) {
+    next = next.filter(function(i) { return i.id !== target.id; });
+  } else {
+    const updated = copyRecords(target);
+    if (scope === 'from-month') updated.endMonth = previousMonthKey(monthKey);
+    else updated.excludedMonths = Array.from(new Set((updated.excludedMonths || []).concat([monthKey]))).sort();
+    next = next.map(function(i) { return i.id === updated.id ? updated : i; });
+  }
+  if (!commitData({ incomes: next })) return;
+  closeIncomeDeleteScope(); renderAll(); showToast(t('Gelir güncellendi'));
 }
 function openSettings() {
   document.getElementById('modal-settings').classList.remove('hidden');
@@ -2719,6 +2872,7 @@ function closeTopModal() {
     ['modal-confirm', function() { resolveConfirmation(false); }],
     ['modal-drive-permission', closeDrivePermission], ['modal-debt-saved', closeDebtSavedModal],
     ['modal-sync-welcome', dismissSyncWelcome], ['modal-edit-scope', cancelDebtScope],
+    ['modal-income-edit-scope', cancelIncomeEditScope], ['modal-income-delete-scope', closeIncomeDeleteScope],
     ['modal-pay-source', closePaySourceModal], ['modal-name-picker', closeNamePicker],
     ['modal-cash-payment', closeCashPaymentModal], ['modal-gold-payment', closeGoldPaymentModal], ['modal-gold', closeGoldModal], ['modal-day', closeDayModal],
     ['modal-partial', closePartialModal], ['modal-payment-history', closePaymentHistory],
@@ -2779,7 +2933,7 @@ document.addEventListener('DOMContentLoaded', function() {
     document.getElementById('modal-month-debts').classList.add('hidden');
     openDebtModal(null, null, monthKey, true);
   });
-  document.getElementById('btn-add-income').addEventListener('click', openIncomeModal);
+  document.getElementById('btn-add-income').addEventListener('click', function() { openIncomeModal(); });
   document.getElementById('btn-settings').addEventListener('click', openSettings);
   document.getElementById('form-debt').addEventListener('submit', saveDebt);
   document.getElementById('form-income').addEventListener('submit', saveIncome);
