@@ -1433,7 +1433,7 @@ function submitPartialAmount() {
   const remaining = installmentRemaining(debt, pendingPay.installmentIndex);
   if (val > remaining) { showToast(t('Kalan tutardan fazla olamaz')); return; }
   if (debt.currency === 'GOLD_QUARTER' && !isWholeQuarter(val)) { showToast(t('Çeyrek altın miktarı tam adet olmalı')); return; }
-  pendingPay.amount = Math.round(val * (isGoldCurrency(debt.currency) ? 1000 : 100)) / (isGoldCurrency(debt.currency) ? 1000 : 100);
+  pendingPay.amount = round2(val);
   document.getElementById('modal-partial').classList.add('hidden');
   document.getElementById('pay-source-info').textContent = debt.name + ' — ' + formatMoney(pendingPay.amount, debt.currency || 'TRY');
   document.getElementById('modal-pay-source').classList.remove('hidden');
@@ -1604,8 +1604,18 @@ function updateGoldPaymentPreview() {
     price: formatMoney(unitPrice, 'TRY')
   });
 }
-function openGoldSaleModal() {
+async function openGoldSaleModal() {
   if (!canChangeRecords()) return;
+  if (goldDraftChanged()) {
+    const save = await requestConfirmation('Birikim miktarını değiştirdiniz. Bozdurma işleminden önce değişiklikler kaydedilsin mi?', {}, { title: 'Kaydedilmemiş değişiklik', accept: 'Kaydet', cancel: 'Kaydetme', tone: 'income' });
+    if (save) {
+      if (!saveGoldDraft()) return;
+    } else {
+      document.getElementById('gold-gram').value = gold.gram || '';
+      document.getElementById('gold-quarter').value = gold.quarter || '';
+      goldFormInitial = { gram: Number(gold.gram) || 0, quarter: Number(gold.quarter) || 0 };
+    }
+  }
   document.getElementById('gold-sale-type').value = 'gram';
   document.getElementById('gold-sale-amount').value = '';
   document.getElementById('gold-sale-unit-price').value = '';
@@ -2116,7 +2126,8 @@ async function deleteDebt(id) {
   if (!canChangeRecords()) return;
   const debt = debts.find(function(d) { return d.id === id; });
   if (!debt) return;
-  if (!(await requestConfirmation('“{name}” borcu silinsin mi?', { name: debt.name })) || !canChangeRecords()) return;
+  const deleteText = debt.direction === 'receivable' ? '“{name}” alacağı silinsin mi?' : '“{name}” borcu silinsin mi?';
+  if (!(await requestConfirmation(deleteText, { name: debt.name })) || !canChangeRecords()) return;
   if (!debts.some(function(d) { return d.id === id; })) return;
   const removedPayments = payments.filter(function(p) { return !p.dayId && p.debtId === id; });
   const adjustmentIds = new Set(removedPayments.map(function(p) { return p.adjustmentId; }).filter(Boolean));
@@ -2148,7 +2159,7 @@ async function deleteDebt(id) {
     adjustments: adjustments.filter(function(a) { return !adjustmentIds.has(a.id); }),
     gold: nextGold
   })) return;
-  showToast(t('Borç silindi'));
+  showToast(t(debt.direction === 'receivable' ? 'Alacak silindi' : 'Borç silindi'));
   renderAll();
   scheduleDueNotifications();
 }
