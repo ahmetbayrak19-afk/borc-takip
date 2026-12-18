@@ -62,6 +62,30 @@ test('recurring income starts in its start month; one-time income stays in one m
   assert.equal(c.incomeAppliesToMonth({ type: 'once', date: '2026-12-15' }, '2026-12'), true);
   assert.equal(c.incomeAppliesToMonth({ type: 'once', date: '2026-12-15' }, '2027-12'), false);
 });
+
+test('recurring income can be excluded for one month or ended from a selected month', () => {
+  const { context: c } = createApp();
+  const recurring = { type: 'recurring', startMonth: '2026-01', amount: 1000, excludedMonths: ['2026-11'], endMonth: '2026-12' };
+  assert.equal(c.incomeAppliesToMonth(recurring, '2026-10'), true);
+  assert.equal(c.incomeAppliesToMonth(recurring, '2026-11'), false);
+  assert.equal(c.incomeAppliesToMonth(recurring, '2026-12'), true);
+  assert.equal(c.incomeAppliesToMonth(recurring, '2027-01'), false);
+});
+
+test('recurring income versions preserve past amounts and change future amounts', () => {
+  const { context: c } = createApp();
+  const recurring = { type: 'recurring', startMonth: '2026-01', amount: 1000, versions: [{ effectiveMonth: '2026-11', amount: 1500 }] };
+  assert.equal(c.incomeAmountForMonth(recurring, '2026-10'), 1000);
+  assert.equal(c.incomeAmountForMonth(recurring, '2026-11'), 1500);
+  assert.equal(c.incomeAmountForMonth(recurring, '2027-01'), 1500);
+});
+
+test('backup rejects more than two decimals, over-limit cash and too-long debt names', () => {
+  const a = createApp();
+  assert.throws(() => a.context.validateBackup(backup([debt({ installmentAmount: 1.001, totalAmount: 1.001, installmentCount: 1 })])));
+  assert.throws(() => a.context.validateBackup(backup([debt({ installmentAmount: 1000000000.01, totalAmount: 1000000000.01, installmentCount: 1 })])));
+  assert.throws(() => a.context.validateBackup(backup([debt({ name: 'x'.repeat(101) })])));
+});
 test('exchange-rate conversion uses all currencies and safely falls back without a rate', () => {
   const a = createApp();
   a.storage.set('borc_takip_convert_try', '1');
@@ -130,11 +154,13 @@ test('all-open-installment edit preserves modern fully paid installments', () =>
   const d = plain(a.run('debts[0]'));
   assert.equal(d.installmentOverrides[0], undefined); assert.equal(d.installmentOverrides[1].amount, 150); assert.equal(d.installmentOverrides[2].amount, 150);
 });
-test('delete cancellation leaves records unchanged; delete retains payment history', async () => {
+test('delete cancellation leaves records unchanged; deleting a debt removes its payment archive', async () => {
   const canceled = createApp({ confirm: false }); seed(canceled, backup());
   await canceled.context.deleteDebt('debt1'); assert.equal(canceled.run('debts.length'), 1);
   const a = createApp(); seed(a, backup()); a.context.startPay('debt1', 0, 'full'); a.context.confirmPaySource('extra');
-  await a.context.deleteDebt('debt1'); assert.equal(a.run('debts.length'), 0); assert.equal(a.run('payments.length'), 1);
+  await a.context.deleteDebt('debt1');
+  assert.equal(a.run('debts.length'), 0);
+  assert.equal(a.run('payments.length'), 0);
 });
 test('backup validator rejects impossible dates, negative amounts, unsupported currency and executable IDs', () => {
   const a = createApp();
