@@ -196,6 +196,7 @@
     ['Ödeme tarihi', 'Due date', 'Fälligkeitsdatum', 'Дата платежа'],
     ['Ödeme Tarihi', 'Due date', 'Fälligkeitsdatum', 'Дата платежа'],
     ['Tutar', 'Amount', 'Betrag', 'Сумма'],
+    ['TL', 'TRY', 'TRY', 'TRY'],
     ['Taksit bilgisi', 'Installment details', 'Ratenangaben', 'Сведения о рассрочке'],
     ['Düzenle', 'Edit', 'Bearbeiten', 'Изменить'],
     ['Tamam', 'OK', 'OK', 'ОК'],
