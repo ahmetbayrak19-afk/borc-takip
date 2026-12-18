@@ -80,6 +80,28 @@ test('recurring income versions preserve past amounts and change future amounts'
   assert.equal(c.incomeAmountForMonth(recurring, '2027-01'), 1500);
 });
 
+test('recurring income versions preserve both amount and currency by effective month', () => {
+  const { context: c } = createApp();
+  const recurring = {
+    type: 'recurring', startMonth: '2026-01', amount: 1000, currency: 'TRY',
+    versions: [{ effectiveMonth: '2026-12', amount: 250, currency: 'USD' }]
+  };
+  assert.deepEqual(plain(c.incomeStateForMonth(recurring, '2026-11')), { amount: 1000, currency: 'TRY' });
+  assert.deepEqual(plain(c.incomeStateForMonth(recurring, '2026-12')), { amount: 250, currency: 'USD' });
+  assert.deepEqual(plain(c.getEffectiveIncomeByCurrency.call(null, '2026-12')), {});
+});
+
+test('salary payment is charged to the actual payment month, not the debt due month', () => {
+  const a = createApp({ now: '2026-12-18T09:00:00Z' });
+  seed(a, { ...backup([debt({ startDate: '2026-11-10', installmentCount: 1, totalAmount: 100, installmentAmount: 100 })]),
+    incomes: [{ id: 'i1', name: 'Maaş', amount: 1000, currency: 'TRY', type: 'recurring', startMonth: '2026-01' }] });
+  a.context.startPay('debt1', 0, 'full');
+  a.context.confirmPaySource('salary');
+  assert.equal(a.run('adjustments[0].monthKey'), '2026-12');
+  assert.equal(a.run('payments[0].paymentMonth'), '2026-12');
+  assert.equal(a.run('payments[0].dueDate').substring(0, 7), '2026-11');
+});
+
 test('backup rejects more than two decimals, over-limit cash and too-long debt names', () => {
   const a = createApp();
   assert.throws(() => a.context.validateBackup(backup([debt({ installmentAmount: 1.001, totalAmount: 1.001, installmentCount: 1 })])));
