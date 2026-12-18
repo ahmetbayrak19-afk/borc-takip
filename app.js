@@ -2636,7 +2636,11 @@ function validateBackup(data, skipRelations) {
       && validMap(d.installmentOverrides, count, function(o) {
         return o && typeof o === 'object' && !Array.isArray(o) && (o.amount == null || validAmount(o.amount) && ((d.currency || 'TRY') === 'GOLD_GRAM' ? hasMaxThreeDecimals(o.amount) : ((d.currency || 'TRY') === 'GOLD_QUARTER' ? isWholeQuarter(o.amount) : hasMaxTwoDecimals(o.amount)))) && (o.dueDate == null || validDate(o.dueDate));
       })
-      && validMap(d.partials, count, function(value, index) { return validAmount(value) && value <= installmentFullAmount(d, index); });
+      && validMap(d.partials, count, function(value, index) {
+        const dc = d.currency || 'TRY';
+        const precisionOk = dc === 'GOLD_GRAM' ? hasMaxThreeDecimals(value) : (dc === 'GOLD_QUARTER' ? isWholeQuarter(value) : hasMaxTwoDecimals(value));
+        return validAmount(value) && precisionOk && value <= installmentFullAmount(d, index);
+      });
   })) throw new Error(t('Geçersiz borç kayıtları'));
   if (!(data.incomes === undefined || uniqueRecords(data.incomes) && data.incomes.every(function(i) {
     return validRecord(i) && validCurrency(i) && typeof i.name === 'string' && i.name.length <= 100
