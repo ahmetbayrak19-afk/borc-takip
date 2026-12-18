@@ -1155,7 +1155,7 @@ function readDayFormSnapshot() {
     currency: document.getElementById('day-currency').value,
     count: document.getElementById('day-count').value,
     effective: document.getElementById('day-effective').value,
-    slots: Array.from(document.getElementById('day-slots').querySelectorAll('[data-day-slot]')).map(function(row) {
+    slots: Array.from(document.querySelectorAll('#day-slots [data-day-slot]')).map(function(row) {
       return { name: row.querySelector('.day-slot-name').value, amount: row.querySelector('.day-slot-amount').value, mine: row.querySelector('.day-slot-mine').checked };
     })
   });
