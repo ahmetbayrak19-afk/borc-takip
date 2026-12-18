@@ -24,18 +24,19 @@ test('gold stays outside cash income while gold debt converts to approximate TRY
   assert.equal(app.context.formatMoney(2, 'GOLD_GRAM'), '2 gr');
 });
 
-test('paying a debt with held gold deducts holdings and undo restores them', async () => {
+test('paying a cash debt with held gold uses the entered gram sale price and undo restores holdings', async () => {
   const app = createApp();
   const data = backup([debt({ installmentCount: 1, totalAmount: 100, installmentAmount: 100 })]);
   data.gold = { gram: 5, quarter: 0, prices: { gram: 5000, quarter: 0 } };
   seed(app, data);
   app.context.startPay('debt1', 0, 'full');
   app.context.confirmPaySource('gold_holdings');
-  app.document.getElementById('gold-payment-type').value = 'gram';
-  app.document.getElementById('gold-payment-amount').value = '1';
+  app.document.getElementById('gold-payment-unit-price').value = '100';
+  app.context.setGoldPaymentRateMode('manual');
   app.context.submitGoldPayment();
   assert.equal(app.run('gold.gram'), 4);
   assert.equal(app.run('payments[0].source'), 'gold_holdings');
+  assert.equal(app.run('payments[0].goldUnitPrice'), 100);
   await app.context.undoPayment(app.run('payments[0].id'));
   assert.equal(app.run('gold.gram'), 5);
   assert.equal(app.run('debts[0].paidInstallments'), 0);
@@ -234,4 +235,14 @@ test('shorter edited day schedule ends at the end of the latest version', () => 
   app.run("days[0].versions.push({effectiveMonth:'2026-12',currency:'GOLD_GRAM',dueDay:21,slots:[{id:'z1',name:'Gün bende',amount:2,isMine:true},{id:'z2',name:'Ali',amount:2,isMine:false}]});");
   assert.equal(app.context.dayScheduleLastMonth(app.run('days[0]')),'2027-01');
   assert.equal(app.context.getDayMonthInfo(app.run('days[0]'),'2027-02'),null);
+});
+
+
+test('gold values reject more than two decimal places', () => {
+  const app = createApp();
+  const data = backup([]);
+  data.gold = { gram: 1.001, quarter: 0, prices: { gram: 6000, quarter: 10000 }, updatedAt: null };
+  assert.throws(() => app.context.validateBackup(data));
+  const data2 = backup([debt({ currency: 'GOLD_GRAM', installmentCount: 1, installmentAmount: 1.001, totalAmount: 1.001 })]);
+  assert.throws(() => app.context.validateBackup(data2));
 });
