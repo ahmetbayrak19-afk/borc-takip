@@ -72,6 +72,20 @@ test('recurring income can be excluded for one month or ended from a selected mo
   assert.equal(c.incomeAppliesToMonth(recurring, '2027-01'), false);
 });
 
+test('new recurring income starts from the month currently selected by the user', () => {
+  const a = createApp({ now: '2026-12-18T09:00:00Z' });
+  seed(a, backup([]));
+  a.run("currentFilter='month-2';");
+  a.context.openIncomeModal();
+  a.document.getElementById('income-name').value = 'Kira';
+  a.document.getElementById('income-amount').value = '15000';
+  a.document.getElementById('income-currency').value = 'TRY';
+  a.context.saveIncome({ preventDefault() {} });
+  assert.equal(a.run('incomes[0].startMonth'), '2027-02');
+  assert.equal(a.context.incomeAppliesToMonth(a.run('incomes[0]'), '2027-01'), false);
+  assert.equal(a.context.incomeAppliesToMonth(a.run('incomes[0]'), '2027-02'), true);
+});
+
 test('recurring income versions preserve past amounts and change future amounts', () => {
   const { context: c } = createApp();
   const recurring = { type: 'recurring', startMonth: '2026-01', amount: 1000, versions: [{ effectiveMonth: '2026-11', amount: 1500 }] };
