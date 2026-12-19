@@ -116,6 +116,17 @@ test('salary payment is charged to the actual payment month, not the debt due mo
   assert.equal(a.run('payments[0].dueDate').substring(0, 7), '2026-11');
 });
 
+test('foreign currency salary payment is recorded as actual TRY outflow', () => {
+  const a = createApp({ now: '2026-12-18T09:00:00Z' });
+  seed(a, backup([debt({ currency: 'USD', startDate: '2026-12-10', installmentCount: 1, totalAmount: 100, installmentAmount: 100 })]));
+  a.context.startPay('debt1', 0, 'full');
+  a.context.confirmPaySource('salary', 4300);
+  assert.equal(a.run('adjustments[0].amount'), 4300);
+  assert.equal(a.run('adjustments[0].currency'), 'TRY');
+  assert.equal(a.run('payments[0].cashAmount'), 4300);
+  assert.equal(a.run('payments[0].cashCurrency'), 'TRY');
+});
+
 test('backup rejects more than two decimals, over-limit cash and too-long debt names', () => {
   const a = createApp();
   assert.throws(() => a.context.validateBackup(backup([debt({ installmentAmount: 1.001, totalAmount: 1.001, installmentCount: 1 })])));
