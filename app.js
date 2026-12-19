@@ -1447,7 +1447,7 @@ function confirmPaySource(source, actualCashAmount) {
   if (source === 'gold_holdings') { openGoldPaymentModal(); return; }
   const pendingDebt = debts.find(function(d) { return d.id === pendingPay.debtId; });
   const pendingCurrency = pendingPay.currency || (pendingDebt && pendingDebt.currency) || 'TRY';
-  if (source === 'salary' && isGoldCurrency(pendingCurrency) && actualCashAmount == null) {
+  if (source === 'salary' && pendingCurrency !== 'TRY' && actualCashAmount == null) {
     document.getElementById('modal-pay-source').classList.add('hidden');
     document.getElementById('cash-payment-amount').value = approximateTL(pendingPay.amount, pendingCurrency) || '';
     document.getElementById('modal-cash-payment').classList.remove('hidden');
@@ -1469,18 +1469,19 @@ function confirmPaySource(source, actualCashAmount) {
   let adjustmentId = null;
   const nextAdjustments = adjustments.slice();
   if (source === 'salary') {
-    const cashAmount = isGoldCurrency(debt.currency) ? Number(actualCashAmount) : amount;
-    if (!(cashAmount > 0)) { showToast(t('Maaştan ödeme için gerçek tutarı girin')); return; }
+    const debtCurrency = debt.currency || 'TRY';
+    const cashAmount = debtCurrency === 'TRY' ? amount : Number(actualCashAmount);
+    if (!(cashAmount > 0)) { showToast(t('Maaştan ödeme için gerçek TL tutarını girin')); return; }
     adjustmentId = uid();
-    nextAdjustments.push({ id: adjustmentId, monthKey: paymentMonth, amount: round2(cashAmount), currency: isGoldCurrency(debt.currency) ? 'TRY' : (debt.currency || 'TRY'), note: t('Maaştan ödeme: {name}', { name: debt.name }), createdAt: new Date().toISOString() });
+    nextAdjustments.push({ id: adjustmentId, monthKey: paymentMonth, amount: round2(cashAmount), currency: 'TRY', note: t('Maaştan ödeme: {name}', { name: debt.name }), createdAt: new Date().toISOString() });
   }
   const payment = {
     id: uid(), debtId: debt.id, debtName: debt.name, installmentIndex: idx,
     installmentLabel: (idx + 1) + '/' + (debt.installmentCount || 1), amount: amount,
     currency: debt.currency || 'TRY', source: source, dueDate: due, paymentMonth: paymentMonth,
     paidAt: new Date().toISOString(), adjustmentId: adjustmentId,
-    cashAmount: isGoldCurrency(debt.currency) ? Number(actualCashAmount) : amount,
-    cashCurrency: isGoldCurrency(debt.currency) ? 'TRY' : (debt.currency || 'TRY')
+    cashAmount: (debt.currency || 'TRY') === 'TRY' ? amount : Number(actualCashAmount),
+    cashCurrency: 'TRY'
   };
   if (!commitData({ debts: debts.map(function(d) { return d.id === debt.id ? debt : d; }), adjustments: nextAdjustments, payments: [payment].concat(payments) })) return;
   closePaySourceModal();
@@ -1660,7 +1661,10 @@ function submitGoldSale() {
     showToast(t(key === 'quarter' ? 'Çeyrek altın miktarı tam adet olmalı' : 'Altın miktarı en fazla 2 ondalık basamak içerebilir')); return;
   }
   if (amount > Number(gold[key] || 0)) { showToast(t('Eldeki altın miktarı yetersiz')); return; }
-  const unitPrice = goldSaleRateMode === 'market' ? round2(goldPrice(currency)) : Number(document.getElementById('gold-sale-unit-price').value);
+  const marketSalePrice = key === 'quarter'
+    ? round2(Number(ahlatciGoldCache && ahlatciGoldCache.quarterBuy) || Number(gold.prices && gold.prices.quarter) || 0)
+    : round2(Number(ahlatciGoldCache && ahlatciGoldCache.gramBuy) || Number(gold.prices && gold.prices.gram) || 0);
+  const unitPrice = goldSaleRateMode === 'market' ? marketSalePrice : Number(document.getElementById('gold-sale-unit-price').value);
   if (!(unitPrice > 0) || !hasMaxTwoDecimals(unitPrice) || unitPrice > 10000000) {
     showToast(t('Geçerli bozdurma fiyatı girin veya Ahlatcı yaklaşık fiyatını kullanın')); return;
   }
